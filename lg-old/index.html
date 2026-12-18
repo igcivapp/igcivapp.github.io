@@ -1,12 +1,621 @@
-<!DOCTYPE html>
-<html lang="pt-BR">
+<!doctype html>
+<html lang="pt-BR" class="android-lite lg-tv-lite">
+
 <head>
-  <meta charset="UTF-8">
-  <meta http-equiv="refresh" content="0; url=./app/">
+    <script src="./igc-config.js?v=1"></script>
+  <script src="./igc-bridge.js?v=2"></script>
+  <script type="module" crossorigin src="./assets/polyfills-AMafWonb.js"></script>
+
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="robots" content="noindex">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="Cache-Control" content="no-cache">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="-1">
+
+  <link rel="icon" type="image/svg+xml" href="./assets/logo-a3EQaSm4.ico" />
+  <meta name="viewport" content="width=1920, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>IGC Media (LG TV)</title>
+
+  <!-- Polyfills de compatibilidade para LG webOS antigas (Chromium 38-79) + Proteção Return/Foco -->
+  <script>
+    (function () {
+      try {
+        if (typeof globalThis === 'undefined') {
+          window.globalThis = window;
+        }
+      } catch (e) {}
+
+      // Object.values / Object.entries (ausentes no Chromium < 54 -> crash direto ao abrir Séries!)
+      if (typeof Object.values !== 'function') {
+        Object.values = function (obj) {
+          if (obj === null || obj === undefined) throw new TypeError('Cannot convert undefined or null to object');
+          var o = Object(obj), keys = Object.keys(o), res = [];
+          for (var i = 0; i < keys.length; i++) res.push(o[keys[i]]);
+          return res;
+        };
+      }
+      if (typeof Object.entries !== 'function') {
+        Object.entries = function (obj) {
+          if (obj === null || obj === undefined) throw new TypeError('Cannot convert undefined or null to object');
+          var o = Object(obj), keys = Object.keys(o), res = [];
+          for (var i = 0; i < keys.length; i++) res.push([keys[i], o[keys[i]]]);
+          return res;
+        };
+      }
+
+      // Number helpers
+      if (typeof Number.isFinite !== 'function') {
+        Number.isFinite = function (v) { return typeof v === 'number' && isFinite(v); };
+      }
+      if (typeof Number.isInteger !== 'function') {
+        Number.isInteger = function (v) { return typeof v === 'number' && isFinite(v) && Math.floor(v) === v; };
+      }
+      if (typeof Number.isNaN !== 'function') {
+        Number.isNaN = function (v) { return typeof v === 'number' && isNaN(v); };
+      }
+
+      // String helpers (padStart/padEnd ausentes no Chromium < 57 -> usados nos episódios E01, E02...)
+      if (!String.prototype.padStart) {
+        String.prototype.padStart = function (targetLength, padString) {
+          var s = String(this);
+          targetLength = targetLength >> 0;
+          padString = String(typeof padString !== 'undefined' ? padString : ' ');
+          if (s.length >= targetLength || padString === '') return s;
+          var len = targetLength - s.length;
+          while (padString.length < len) padString += padString;
+          return padString.slice(0, len) + s;
+        };
+      }
+      if (!String.prototype.padEnd) {
+        String.prototype.padEnd = function (targetLength, padString) {
+          var s = String(this);
+          targetLength = targetLength >> 0;
+          padString = String(typeof padString !== 'undefined' ? padString : ' ');
+          if (s.length >= targetLength || padString === '') return s;
+          var len = targetLength - s.length;
+          while (padString.length < len) padString += padString;
+          return s + padString.slice(0, len);
+        };
+      }
+      if (!String.prototype.includes) {
+        String.prototype.includes = function (search, start) {
+          if (typeof start !== 'number') start = 0;
+          if (start + search.length > this.length) return false;
+          return this.indexOf(search, start) !== -1;
+        };
+      }
+      if (!String.prototype.startsWith) {
+        String.prototype.startsWith = function (search, pos) {
+          pos = !pos || pos < 0 ? 0 : +pos;
+          return this.substring(pos, pos + search.length) === search;
+        };
+      }
+      if (!String.prototype.endsWith) {
+        String.prototype.endsWith = function (search, thisLen) {
+          if (thisLen === undefined || thisLen > this.length) thisLen = this.length;
+          return this.substring(thisLen - search.length, thisLen) === search;
+        };
+      }
+      if (!String.prototype.matchAll) {
+        String.prototype.matchAll = function (rx) {
+          var str = String(this), flags = rx.flags || (rx.global ? 'g' : '') + (rx.ignoreCase ? 'i' : '') + (rx.multiline ? 'm' : '');
+          if (flags.indexOf('g') === -1) flags += 'g';
+          var re = new RegExp(rx.source, flags), matches = [], m;
+          while ((m = re.exec(str)) !== null) {
+            matches.push(m);
+            if (m[0] === '') re.lastIndex++;
+          }
+          return matches;
+        };
+      }
+
+      // Array.prototype.includes (ausente no Chromium < 47)
+      if (!Array.prototype.includes) {
+        Array.prototype.includes = function (searchElement, fromIndex) {
+          var len = this.length >>> 0;
+          if (len === 0) return false;
+          var n = (fromIndex | 0);
+          var k = Math.max(n >= 0 ? n : len - Math.abs(n), 0);
+          while (k < len) {
+            if (this[k] === searchElement || (Number.isNaN(this[k]) && Number.isNaN(searchElement))) return true;
+            k++;
+          }
+          return false;
+        };
+      }
+
+      // Promise.allSettled / Promise.prototype.finally (Chromium < 76 / < 63)
+      if (typeof Promise !== 'undefined') {
+        if (typeof Promise.allSettled !== 'function') {
+          Promise.allSettled = function (promises) {
+            return Promise.all(Array.from(promises).map(function (p) {
+              return Promise.resolve(p).then(
+                function (val) { return { status: 'fulfilled', value: val }; },
+                function (err) { return { status: 'rejected', reason: err }; }
+              );
+            }));
+          };
+        }
+        if (!Promise.prototype.finally) {
+          Promise.prototype.finally = function (cb) {
+            var P = this.constructor;
+            return this.then(
+              function (val) { return P.resolve(cb()).then(function () { return val; }); },
+              function (err) { return P.resolve(cb()).then(function () { throw err; }); }
+            );
+          };
+        }
+      }
+
+      // NodeList.prototype.forEach / ChildNode.remove (Chromium < 51)
+      if (typeof NodeList !== 'undefined' && NodeList.prototype && !NodeList.prototype.forEach) {
+        NodeList.prototype.forEach = Array.prototype.forEach;
+      }
+      if (typeof Element !== 'undefined' && Element.prototype && !Element.prototype.remove) {
+        Element.prototype.remove = function () {
+          if (this.parentNode) this.parentNode.removeChild(this);
+        };
+      }
+
+      // Element.scrollTo / scrollBy (ausente no Chromium < 61 -> webOS 3 e 4)
+      try {
+        if (typeof Element !== 'undefined') {
+          if (!Element.prototype.scrollTo) {
+            Element.prototype.scrollTo = function (optsOrX, y) {
+              if (typeof optsOrX === 'object' && optsOrX !== null) {
+                if (typeof optsOrX.top === 'number') this.scrollTop = optsOrX.top;
+                if (typeof optsOrX.left === 'number') this.scrollLeft = optsOrX.left;
+              } else {
+                if (typeof optsOrX === 'number') this.scrollLeft = optsOrX;
+                if (typeof y === 'number') this.scrollTop = y;
+              }
+            };
+          }
+          if (!Element.prototype.scrollBy) {
+            Element.prototype.scrollBy = function (optsOrX, y) {
+              if (typeof optsOrX === 'object' && optsOrX !== null) {
+                if (typeof optsOrX.top === 'number') this.scrollTop += optsOrX.top;
+                if (typeof optsOrX.left === 'number') this.scrollLeft += optsOrX.left;
+              } else {
+                if (typeof optsOrX === 'number') this.scrollLeft += optsOrX;
+                if (typeof y === 'number') this.scrollTop += y;
+              }
+            };
+          }
+          if (!Element.prototype.matches) {
+            Element.prototype.matches = Element.prototype.webkitMatchesSelector || Element.prototype.msMatchesSelector || function () { return false; };
+          }
+          if (!Element.prototype.closest) {
+            Element.prototype.closest = function (s) {
+              var el = this;
+              while (el && el.nodeType === 1) {
+                if (el.matches(s)) return el;
+                el = el.parentElement || el.parentNode;
+              }
+              return null;
+            };
+          }
+        }
+      } catch (e) {}
+
+      // ResizeObserver fallback (ausente no Chromium < 64 -> webOS 3 e 4)
+      if (typeof window.ResizeObserver === 'undefined') {
+        window.ResizeObserver = function (cb) {
+          this._cb = cb;
+          this._els = [];
+          this._onResize = function () {
+            if (typeof cb === 'function') {
+              try {
+                cb(this._els.map(function (el) {
+                  var r = el && el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
+                  return { target: el, contentRect: r };
+                }), this);
+              } catch (err) {}
+            }
+          }.bind(this);
+        };
+        window.ResizeObserver.prototype.observe = function (el) {
+          if (el && this._els.indexOf(el) === -1) this._els.push(el);
+          if (this._els.length === 1) window.addEventListener('resize', this._onResize);
+          var self = this;
+          setTimeout(function () { self._onResize(); }, 0);
+        };
+        window.ResizeObserver.prototype.unobserve = function (el) {
+          this._els = this._els.filter(function (x) { return x !== el; });
+        };
+        window.ResizeObserver.prototype.disconnect = function () {
+          this._els = [];
+          window.removeEventListener('resize', this._onResize);
+        };
+      }
+
+      // IntersectionObserver fallback (ausente no Chromium < 51 -> webOS 3.0)
+      if (typeof window.IntersectionObserver === 'undefined') {
+        window.IntersectionObserver = function (cb) {
+          this._cb = cb;
+        };
+        window.IntersectionObserver.prototype.observe = function (el) {
+          var cb = this._cb;
+          var self = this;
+          setTimeout(function () {
+            try {
+              cb([{ isIntersecting: true, intersectionRatio: 1, target: el }], self);
+            } catch (err) {}
+          }, 0);
+        };
+        window.IntersectionObserver.prototype.unobserve = function () {};
+        window.IntersectionObserver.prototype.disconnect = function () {};
+      }
+
+      // AbortController fallback (ausente no Chromium < 66 -> webOS 3 e 4)
+      if (typeof window.AbortController === 'undefined') {
+        window.AbortController = function () {
+          this.signal = { aborted: false, addEventListener: function () {}, removeEventListener: function () {} };
+          this.abort = function () { this.signal.aborted = true; };
+        };
+      }
+
+      // ES2019/ES2020 helpers (ausentes no Chromium < 73 -> webOS 3, 4 e 5)
+      if (typeof Object.fromEntries !== 'function') {
+        Object.fromEntries = function (entries) {
+          var obj = {};
+          if (!entries) return obj;
+          for (var i = 0; i < entries.length; i++) {
+            var pair = entries[i];
+            if (pair && pair.length >= 2) obj[pair[0]] = pair[1];
+          }
+          return obj;
+        };
+      }
+      if (!Array.prototype.flat) {
+        Array.prototype.flat = function (depth) {
+          var d = depth === undefined ? 1 : Number(depth) || 0;
+          var res = [];
+          (function flatten(arr, lvl) {
+            for (var i = 0; i < arr.length; i++) {
+              if (Array.isArray(arr[i]) && lvl > 0) flatten(arr[i], lvl - 1);
+              else res.push(arr[i]);
+            }
+          })(this, d);
+          return res;
+        };
+      }
+      if (!Array.prototype.flatMap) {
+        Array.prototype.flatMap = function (fn, thisArg) {
+          return this.map(fn, thisArg).flat(1);
+        };
+      }
+      if (typeof window.queueMicrotask !== 'function') {
+        window.queueMicrotask = function (cb) {
+          Promise.resolve().then(cb);
+        };
+      }
+
+      // Resgate automático de foco espacial nas LGs antigas caso o foco seja perdido
+      window.addEventListener('keydown', function (e) {
+        var kc = e.keyCode || e.which || 0;
+        var k = String(e.key || '');
+        if ([37, 38, 39, 40, 13].indexOf(kc) === -1 && ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Enter'].indexOf(k) === -1) {
+          return;
+        }
+        var ke = window.__LG_KE__;
+        if (!ke || typeof ke.getCurrentFocusKey !== 'function' || typeof ke.setFocus !== 'function') return;
+        var sn = ke.SpatialNavigation || ke;
+        var fcMap = sn && sn.focusableComponents ? sn.focusableComponents : null;
+        var cur = ke.getCurrentFocusKey();
+        var comp = (cur && fcMap) ? fcMap[cur] : null;
+        var compNode = (comp && comp.node) ? comp.node : null;
+        if (cur && compNode && document.body.contains(compNode)) return;
+        var curEl = cur ? document.querySelector('[data-focus-key="' + String(cur).replace(/"/g, '\\"') + '"]') : null;
+        if (cur && curEl) return;
+
+        var target = document.querySelector('[data-focus-key="player-play"]') ||
+                     document.querySelector('[data-focus-key="act-continue"]') ||
+                     document.querySelector('[data-focus-key="act-watch"]') ||
+                     document.querySelector('[data-focus-key="act-play"]') ||
+                     document.querySelector('[data-focus-key="end-next"]') ||
+                     document.querySelector('[data-focus-key="end-back"]') ||
+                     document.querySelector('.channel-list-wrapper [data-focus-key^="ch-"]') ||
+                     document.querySelector('.category-list-container .category-row.selected[data-focus-key]') ||
+                     document.querySelector('.category-list-container [data-focus-key^="category-"]') ||
+                     document.querySelector('[data-focus-key="slide-hero:watch"]') ||
+                     document.querySelector('[data-focus-key="s-key-a"]') ||
+                     document.querySelector('[data-focus-key="login-button"]') ||
+                     document.querySelector('[data-focus-key]:not([data-focus-key="appbar-back"])') ||
+                     document.querySelector('[data-focus-key]');
+        if (target) {
+          var tk = target.getAttribute('data-focus-key');
+          if (tk) {
+            if (sn && typeof sn.updateAllLayouts === 'function') {
+              try { sn.updateAllLayouts(); } catch (err) {}
+            }
+            try { ke.setFocus(tk); } catch (err) {}
+            if (tk === 'appbar-back' && (kc === 13 || k === 'Enter')) {
+              e.preventDefault();
+              e.stopPropagation();
+              if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+            }
+          }
+        }
+      }, true);
+    })();
+  </script>
+
+  <!-- Proteção de histórico e botão Return (461) para LG webOS / MSX -->
+  <script>
+    (function () {
+      window.__LG_ALLOW_EXIT__ = false;
+      window.__lgLastBackKeyTs = 0;
+      window.__lgGuardPushed = false;
+
+      function pushGuard() {
+        try {
+          if (window.history && typeof window.history.pushState === 'function') {
+            window.history.pushState({ lgGuard: true, ts: Date.now() }, '');
+            window.__lgGuardPushed = true;
+          }
+        } catch (e) {}
+      }
+
+      pushGuard();
+      window.addEventListener('load', function () {
+        if (!window.__lgGuardPushed) pushGuard();
+      });
+
+      // Se o webOS / Simulador tentar voltar no histórico do navegador ao apertar Return,
+      // bloqueamos a saída do app e enviamos o comando Return para a navegação interna do React.
+      window.addEventListener('popstate', function () {
+        if (window.__LG_ALLOW_EXIT__) return;
+        pushGuard();
+        var now = Date.now();
+        if (now - (window.__lgLastBackKeyTs || 0) > 250) {
+          window.__lgLastBackKeyTs = now;
+          try {
+            var ev = new KeyboardEvent('keydown', {
+              key: 'BrowserBack',
+              code: 'BrowserBack',
+              keyCode: 461,
+              which: 461,
+              bubbles: true,
+              cancelable: true
+            });
+            window.dispatchEvent(ev);
+          } catch (e) {
+            try {
+              var ev2 = document.createEvent('Event');
+              ev2.initEvent('keydown', true, true);
+              ev2.key = 'BrowserBack';
+              ev2.keyCode = 461;
+              ev2.which = 461;
+              window.dispatchEvent(ev2);
+            } catch (e2) {}
+          }
+        }
+      });
+
+      // Evita que erros assíncronos de mídia/fullscreen quebrem a interface na TV LG
+      window.addEventListener('unhandledrejection', function (e) {
+        if (e && e.reason && (e.reason.name === 'AbortError' || e.reason.name === 'NotAllowedError')) {
+          e.preventDefault();
+        }
+      });
+    })();
+  </script>
+
+  <script type="module" crossorigin src="./assets/index-DxbQVtdE.js?v=1"></script>
+  <link rel="modulepreload" crossorigin href="./assets/react-0DS0BYP9.js">
+  <link rel="stylesheet" crossorigin href="./assets/index-DLruz_77.css">
+
+  <style id="lg-tv-optimizations">
+    /* Fundo preto e eliminação de rolagem */
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      margin: 0;
+      padding: 0;
+      background-color: #000;
+      overflow: hidden;
+      scroll-behavior: auto !important;
+      -webkit-user-select: none;
+      user-select: none;
+      font-family: 'Roboto', Arial, Helvetica, sans-serif;
+    }
+
+    #root {
+      width: 100%;
+      height: 100%;
+    }
+
+    /* =====================================================================
+       OTIMIZAÇÕES LG webOS: Redução cirúrgica de animações pesadas, blur e GPU
+       sem suprimir nenhum elemento ou recurso visual do app
+       ===================================================================== */
+    html, body, * {
+      scroll-behavior: auto !important;
+      will-change: auto !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+
+    /* Fundos escuros sólidos e nítidos no lugar do backdrop-filter blur */
+    .movie-modal-overlay,
+    .error-modal-overlay,
+    .feedback-overlay,
+    .blocked-overlay {
+      background: rgba(8, 10, 16, 0.94) !important;
+    }
+
+    .appbar {
+      background: rgba(10, 12, 18, 0.95) !important;
+    }
+
+    .film-title {
+      background: rgba(0, 0, 0, 0.78) !important;
+    }
+
+    /* Desativa animações infinitas pesadas de fundo/ícones/shimmer mantendo spinners úteis */
+    .tv-login:before,
+    .tv-login__bg:before,
+    .tv-login__bg:after,
+    .home-live-icon,
+    .home-live-icon.tv,
+    .lgstop,
+    .live-solid,
+    .sf-logo-wrap,
+    .sf-line-fill,
+    .sf-dot,
+    .s-skel,
+    .stream-skel,
+    .scv-skel,
+    .placeholder-glow .placeholder,
+    .placeholder-wave,
+    .progress-bar-animated {
+      animation: none !important;
+      transition: none !important;
+      filter: none !important;
+    }
+
+    .tv-login:before {
+      transform: none !important;
+    }
+
+    .tv-login__bg:before,
+    .tv-login__bg:after {
+      display: none !important;
+    }
+
+    /* Desativa animações de entrada com opacity:0 garantindo 100% de visibilidade */
+    .streaming-row-wrap,
+    .streaming-card,
+    .status-message__container,
+    .fade-in-up {
+      animation: none !important;
+      transition: none !important;
+      opacity: 1 !important;
+      transform: none !important;
+    }
+
+    /* Reduz transições pesadas de modais, botões e navegação mantendo foco nítido */
+    .streaming-card img,
+    .appbar__back,
+    .season-tab:after,
+    .nav-link,
+    .btn,
+    .modal.fade .modal-dialog,
+    .carousel-item {
+      transition: none !important;
+    }
+
+    /* Imagens sem filter:blur ou escala durante carregamento */
+    img[data-fade] {
+      filter: none !important;
+      transform: none !important;
+      transition: none !important;
+      backface-visibility: visible !important;
+    }
+
+    img[data-fade][data-loaded="true"] {
+      opacity: 1 !important;
+      filter: none !important;
+      transform: none !important;
+    }
+
+    /* Remove excesso de box-shadow em cards mantendo borda de foco nítida */
+    .tv-card,
+    .tv-demo-btn,
+    .tv-btn,
+    .streaming-card,
+    .status-message__container {
+      box-shadow: none !important;
+    }
+
+    /* Foco explícito na lista de canais SEM depender de :focus-within (compatível com Chromium < 60 / LG antigas) */
+    .channel-button[data-focused="true"],
+    .channel-button:focus {
+      background: rgba(230, 230, 230, 0.16) !important;
+      color: #ffffff !important;
+      outline: 2px solid rgba(255, 255, 255, 0.9) !important;
+      outline-offset: -2px !important;
+    }
+
+    .channel-row.selected .channel-button[data-focused="true"],
+    .channel-row.selected .channel-button:focus {
+      background: #e6e6e6 !important;
+      color: #2c2c2c !important;
+      outline: 2px solid #ffffff !important;
+      outline-offset: -2px !important;
+    }
+
+    /* Evita bug de layout/cálculo de foco no contain / content-visibility em Chromium antigo */
+    .category-list-container,
+    .channel-list-wrapper,
+    .scv-section {
+      content-visibility: visible !important;
+      contain: none !important;
+    }
+
+    /* Compatibilidade do teclado da Busca (s-kbd-grid) em Chromium antigo sem calc(var()) */
+    .s-left {
+      padding-right: 18px !important;
+    }
+    .s-querybox {
+      margin-bottom: 14px !important;
+    }
+    .s-kbd {
+      max-height: none !important;
+    }
+    .s-kbd-grid {
+      display: flex !important;
+      flex-wrap: wrap !important;
+      margin-left: -4px !important;
+      margin-right: -4px !important;
+      margin-bottom: 12px !important;
+    }
+    .s-kbd-grid .s-key {
+      width: 15.2% !important;
+      height: 46px !important;
+      margin: 0 0.7% 8px 0.7% !important;
+      box-sizing: border-box !important;
+      border: 2px solid transparent !important;
+    }
+    .s-key[data-focused="true"],
+    .s-key:focus {
+      border: 2px solid #ffffff !important;
+      background: rgba(255, 255, 255, 0.2) !important;
+    }
+
+    /* Otimizações e compatibilidade para página de Séries e Episódios em LGs antigas */
+    .episodes-row {
+      display: flex !important;
+    }
+    .ep-card {
+      box-shadow: none !important;
+      margin-right: 10px !important;
+    }
+    .ep-card[data-focused="true"],
+    .ep-card:focus,
+    .season-tab[data-focused="true"],
+    .season-tab:focus,
+    .series-act-btn[data-focused="true"],
+    .series-act-btn:focus {
+      border: 2px solid #ffffff !important;
+      outline: none !important;
+    }
+  </style>
+
+  <script type="module">import.meta.url;import("_").catch(()=>1);(async function*(){})().next();if(location.protocol!="file:"){window.__vite_is_modern_browser=true}</script>
+  <script type="module">!function(){if(window.__vite_is_modern_browser)return;console.warn("vite: loading legacy chunks, syntax error above and the same error below should be ignored");var e=document.getElementById("vite-legacy-polyfill"),n=document.createElement("script");n.src=e.src,n.onload=function(){System.import(document.getElementById('vite-legacy-entry').getAttribute('data-src'))},document.body.appendChild(n)}();</script>
 </head>
-<body style="background:#000;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;">
-  <p>Iniciando IGC Media...</p>
-  <script>location.replace("./app/");</script>
+
+<body class="android-lite lg-tv-lite">
+  <div id="root"></div>
+
+  <script nomodule>!function(){var e=document,t=e.createElement("script");if(!("noModule"in t)&&"onbeforeload"in t){var n=!1;e.addEventListener("beforeload",(function(e){if(e.target===t)n=!0;else if(!e.target.hasAttribute("nomodule")||!n)return;e.preventDefault()}),!0),t.type="module",t.src=".",e.head.appendChild(t),t.remove()}}();</script>
+  <script nomodule crossorigin id="vite-legacy-polyfill" src="./assets/polyfills-legacy-CIXnCYQa.js"></script>
+  <script nomodule crossorigin id="vite-legacy-entry" data-src="./assets/index-legacy-0NG32boB.js?v=1">System.import(document.getElementById('vite-legacy-entry').getAttribute('data-src'))</script>
 </body>
+
 </html>

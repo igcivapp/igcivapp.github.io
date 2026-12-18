@@ -1078,15 +1078,18 @@
             });
           }
         }
-        return {
-          success: true,
-          data: {
-            slides: { vod: slideVods, series: slideSeries },
-            vod: vods,
-            series: series,
-            events: events
-          }
-        };
+        return evGetModel(authData).then(function (model) {
+          if (model && model.channels && model.channels.length) events = model.channels;
+          return {
+            success: true,
+            data: {
+              slides: { vod: slideVods, series: slideSeries },
+              vod: vods,
+              series: series,
+              events: events
+            }
+          };
+        });
       });
     }).catch(function () {
       return { success: true, data: { slides: { vod: [], series: [] }, vod: [], series: [], events: [] } };
@@ -1160,6 +1163,290 @@
     });
   }
 
+
+  // ====================== EVENTOS (jogos do dia) para modo Xtream ======================
+  // Usa a API de jogos do painel (api/jogos.php) e casa com os canais ao vivo do Xtream,
+  // no formato que o app original espera de /events/day.
+  var CHANNEL_TRIGGERS = {
+  // ── SporTV
+  'sportv':          ['sportv', 'sport tv', 'sporttv'],
+  'sportv 2':        ['sportv 2', 'sport tv 2', 'sporttv 2', 'sportv2'],
+  'sportv 3':        ['sportv 3', 'sport tv 3', 'sporttv 3', 'sportv3'],
+  // ── Premiere
+  'premiere':        ['premiere', 'premier', 'premiere fc'],
+  'premiere 2':      ['premiere 2', 'premier 2', 'premiere fc 2'],
+  'premiere 3':      ['premiere 3', 'premier 3', 'premiere fc 3'],
+  'premiere 4':      ['premiere 4', 'premier 4', 'premiere fc 4'],
+  'premiere 5':      ['premiere 5', 'premier 5', 'premiere fc 5'],
+  'premiere 6':      ['premiere 6', 'premier 6', 'premiere fc 6'],
+  // ── ESPN
+  'espn':            ['espn', 'espn brasil', 'espn br'],
+  'espn 2':          ['espn 2', 'espn2', 'espn brasil 2'],
+  'espn 3':          ['espn 3', 'espn3', 'espn brasil 3'],
+  'espn 4':          ['espn 4', 'espn4', 'espn brasil 4'],
+  // ── Fox / TNT Sports
+  'fox sports':      ['fox sports', 'foxsports', 'fox sport'],
+  'fox sports 2':    ['fox sports 2', 'foxsports 2', 'fox sport 2'],
+  'tnt sports':      ['tnt sports', 'tnt sport', 'tntsports'],
+  // ── Band / Flow
+  'bandsports':      ['bandsports', 'band sports', 'band sport'],
+  'flow sport':      ['flow sport', 'flowsport', 'flow'],
+  // ── Cazé TV
+  'caze tv':         ['caze tv', 'cazetv', 'caze', 'cazé tv', 'cazé'],
+  'cazé tv':         ['caze tv', 'cazetv', 'caze', 'cazé'],
+  // ── Globo / aberta
+  'globo':           ['globo', 'tv globo', 'rede globo'],
+  'sbt':             ['sbt'],
+  'record':          ['record', 'recordtv', 'record tv', 'rede record'],
+  'band':            ['band', 'bandeirantes', 'tv band'],
+  'rede tv':         ['rede tv', 'redetv', 'rbtv'],
+  'tv cultura':      ['cultura', 'tv cultura'],
+  // ── Notícias
+  'globonews':       ['globonews', 'globo news'],
+  'cnn brasil':      ['cnn brasil', 'cnn br', 'cnn'],
+  'band news':       ['band news', 'bandnews'],
+  'jovem pan news':  ['jovem pan', 'jovempan', 'jp news'],
+  // ── Entretenimento
+  'tnt':             ['tnt'],
+  'hbo':             ['hbo'],
+  'max':             ['max', 'hbo max'],
+  'multishow':       ['multishow'],
+  'discovery':       ['discovery', 'discovery channel'],
+  'animal planet':   ['animal planet', 'animal'],
+  'nat geo':         ['nat geo', 'national geographic', 'natgeo'],
+  'disney':          ['disney', 'disney+', 'disney plus'],
+  'disney+':         ['disney', 'disney+', 'disney plus'],
+  'star+':           ['star+', 'star plus', 'star'],
+  'paramount':       ['paramount', 'paramount+', 'paramount network'],
+  'sony':            ['sony', 'sony channel', 'sony pictures'],
+  'fx':              ['fx', 'fx channel'],
+  'universal':       ['universal', 'universal channel', 'universal tv'],
+  // ── Futebol específico
+  'dazn':            ['dazn'],
+  'dazn 2':          ['dazn 2', 'dazn2'],
+  'eleven sports':   ['eleven', 'eleven sports'],
+  'canal + sport':   ['canal sport', 'canal+ sport', 'canal plus sport'],
+  'space':           ['space', 'space channel'],
+  // ── YouTube / Streaming gratuito
+  'youtube':         ['youtube'],
+  'twitch':          ['twitch']
+    };
+
+  var evCache = { key: "", at: 0, promise: null };
+
+  function evNorm(s) {
+    s = String(s || "").toLowerCase();
+    try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
+    return s.replace(/\(f\)/g, "").replace(/[^a-z0-9]/g, " ").replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "");
+  }
+  function evNormCh(s) {
+    s = String(s || "").toLowerCase();
+    try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
+    s = s.replace(/\[[^\]]*\]/g, " ").replace(/\([^\)]*\)/g, " ").replace(/[^a-z0-9 +]/g, " ");
+    return s.replace(/^\s+|\s+$/g, "").replace(/\s+/g, " ");
+  }
+  function evStrip(s) {
+    return s.replace(/\b(hd|fhd|sd|4k|uhd|vip|h264|h265|hevc|1080p|720p|alt|backup|bkp)\b/g, "")
+      .replace(/\b(br|bra|pt|us|uk|ar|mx)\b/g, "").replace(/^\s+|\s+$/g, "").replace(/\s+/g, " ");
+  }
+  function evHash(str) {
+    var h = 5381, i;
+    for (i = 0; i < str.length; i++) { h = ((h << 5) + h + str.charCodeAt(i)) | 0; }
+    return 100000 + (Math.abs(h) % 900000);
+  }
+  function evIsGamesCat(name) {
+    var n = evNorm(name);
+    return /jogos|esportes|futebol|sports|campeonatos|copa|liga|eventos/.test(n);
+  }
+  function evNums(s) { return s.match(/\d+/g) || []; }
+
+  // Casa um nome de canal (ex.: "SporTV 2") com a lista de canais ao vivo.
+  function evMatchChannels(target, list) {
+    if (!target) return [];
+    var tClean = evStrip(evNormCh(target));
+    var tNums = evNums(tClean), cands = [], i, n, ok;
+    for (i = 0; i < list.length; i++) {
+      var ch = list[i], low = String(ch.name || "").toLowerCase();
+      if (low.indexOf("|") !== -1 && /movie|serie|film|vod/.test(low)) continue;
+      if (low.indexOf("temporada") !== -1) continue;
+      var cc = evStrip(evNormCh(ch.name)), cn = evNums(cc);
+      ok = true;
+      for (n = 0; n < tNums.length; n++) { if (cn.indexOf(tNums[n]) === -1) { ok = false; break; } }
+      if (ok && tNums.length > 0) { for (n = 0; n < cn.length; n++) { if (tNums.indexOf(cn[n]) === -1) { ok = false; break; } } }
+      if (ok) cands.push({ ch: ch, c: cc });
+    }
+    if (!cands.length) return [];
+    var tNo = tClean.replace(/\s+/g, ""), out = [];
+    for (i = 0; i < cands.length; i++) { if (cands[i].c.replace(/\s+/g, "") === tNo) out.push(cands[i].ch); }
+    if (out.length) return out;
+    for (i = 0; i < cands.length; i++) { if (tNo && cands[i].c.replace(/\s+/g, "").indexOf(tNo) !== -1) out.push(cands[i].ch); }
+    if (out.length) return out;
+    for (i = 0; i < cands.length; i++) {
+      var c = cands[i].c;
+      if (c.length > 2 && tClean.indexOf(c) !== -1) {
+        var re = new RegExp("\\b" + c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b");
+        if (re.test(tClean)) out.push(cands[i].ch);
+      }
+    }
+    return out;
+  }
+  function evMatchWithTriggers(target, list) {
+    var direct = evMatchChannels(target, list);
+    if (direct.length) return direct;
+    var nt = evNormCh(target), aliases = null, key;
+    for (key in CHANNEL_TRIGGERS) {
+      if (!Object.prototype.hasOwnProperty.call(CHANNEL_TRIGGERS, key)) continue;
+      var nk = evNormCh(key);
+      if (nt === nk || nt.indexOf(nk) !== -1 || nk.indexOf(nt) !== -1) { aliases = CHANNEL_TRIGGERS[key]; break; }
+    }
+    if (!aliases) return [];
+    var all = [], seen = {}, a, j;
+    for (a = 0; a < aliases.length; a++) {
+      var m = evMatchChannels(aliases[a], list);
+      for (j = 0; j < m.length; j++) { if (!seen[m[j].stream_id]) { seen[m[j].stream_id] = 1; all.push(m[j]); } }
+    }
+    return all;
+  }
+  // Canais cujo proprio nome traz "Time A x Time B" (categorias de jogos do IPTV)
+  function evTeamMatches(t1, t2, list, gameCatIds) {
+    var n1 = evNorm(t1), n2 = evNorm(t2), out = [], i, w;
+    if (n1.length < 3 || n2.length < 3) return out;
+    var w1 = n1.split(" ").filter(function (x) { return x.length > 2; }); if (!w1.length) w1 = [n1];
+    var w2 = n2.split(" ").filter(function (x) { return x.length > 2; }); if (!w2.length) w2 = [n2];
+    for (i = 0; i < list.length; i++) {
+      var ch = list[i];
+      if (gameCatIds.length && gameCatIds.indexOf(String(ch.category_id)) === -1) continue;
+      var cn = evNorm(ch.name);
+      if (cn.indexOf(" x ") === -1 && cn.indexOf(" vs ") === -1) continue;
+      var m1 = false, m2 = false;
+      for (w = 0; w < w1.length; w++) { if (cn.indexOf(w1[w]) !== -1) { m1 = true; break; } }
+      for (w = 0; w < w2.length; w++) { if (cn.indexOf(w2[w]) !== -1) { m2 = true; break; } }
+      if (m1 && m2) out.push(ch);
+    }
+    return out;
+  }
+
+  function evFetchJogos() {
+    var panel = getPanelUrl(), cfg = getConfig();
+    var proxied = panel ? requestText("GET", panel + "/api/jogos.php", null, 12000) : Promise.reject(new Error("sem painel"));
+    return proxied.then(function (r) {
+      if (r.status !== 200) throw new Error("jogos " + r.status);
+      return JSON.parse(String(r.text || "").replace(/^\uFEFF/, "").trim());
+    }).then(function (d) { return d.jogos || d; }).catch(function () { return []; });
+  }
+  function evFetchJf() {
+    var panel = getPanelUrl();
+    if (!panel || typeof global.DOMParser === "undefined") return Promise.resolve({});
+    return requestText("GET", panel + "/api/jogos.php?src=jf", null, 12000).then(function (r) {
+      var out = {};
+      if (r.status !== 200 || !r.text || r.text.length < 500) return out;
+      var doc = new global.DOMParser().parseFromString(r.text, "text/html");
+      var cards = doc.querySelectorAll(".match-card"), i, j;
+      for (i = 0; i < cards.length; i++) {
+        var teams = cards[i].querySelectorAll(".team-name"), chs = cards[i].querySelectorAll(".channel-name");
+        if (teams.length < 2) continue;
+        var names = [];
+        for (j = 0; j < chs.length; j++) { var nm = String(chs[j].textContent || "").replace(/^\s+|\s+$/g, ""); if (nm) names.push(nm); }
+        if (!names.length) continue;
+        var a = evNorm(teams[0].textContent), b = evNorm(teams[1].textContent);
+        out[a + "|" + b] = names; out[b + "|" + a] = names;
+      }
+      return out;
+    }).catch(function () { return {}; });
+  }
+  function evJfFor(jf, t1, t2) {
+    var a = evNorm(t1), b = evNorm(t2), k;
+    if (jf[a + "|" + b]) return jf[a + "|" + b];
+    for (k in jf) {
+      if (!Object.prototype.hasOwnProperty.call(jf, k)) continue;
+      var p = k.split("|"), x = p[0] || "", y = p[1] || "";
+      if (x.length < 3 || a.length < 3) continue;
+      var m1 = x.indexOf(a) !== -1 || a.indexOf(x) !== -1, m2 = y.indexOf(b) !== -1 || b.indexOf(y) !== -1;
+      if (m1 && m2) return jf[k];
+    }
+    return null;
+  }
+
+  function evStatus(raw) {
+    var s = String(raw || "").toUpperCase().replace(/^\s+|\s+$/g, ""), m;
+    if (s === "FIM DE JOGO") return { code: "FT", class: "ended", label: "Finalizado", ended: true };
+    if (s === "INT") return { code: "HT", class: "break", label: "Intervalo" };
+    m = /^(\d+)'/.exec(s);
+    if (m) { var e = parseInt(m[1], 10); return { code: e > 45 ? "2H" : "1H", class: "live", label: "Ao vivo", elapsed: e }; }
+    return { code: "NS", class: "scheduled", label: "Em breve" };
+  }
+
+  function evImg(u) {
+    u = String(u || "").replace(/^\s+|\s+$/g, "");
+    if (!u) return "";
+    if (u.indexOf("//") === 0) return "https:" + u;
+    return u;
+  }
+
+  function evBuildModel(authData) {
+    return Promise.all([evFetchJogos(), evFetchJf(), loadXtreamCatalog(authData),
+      fetchXtreamAction(authData, "get_live_categories", "")]).then(function (res) {
+      var jogos = Array.isArray(res[0]) ? res[0] : [], jf = res[1] || {}, live = (res[2] && res[2].live) || [], cats = res[3] || [];
+      var gameCatIds = [], i, k;
+      for (i = 0; i < cats.length; i++) { if (evIsGamesCat(cats[i].category_name)) gameCatIds.push(String(cats[i].category_id)); }
+      var leagues = {}, leagueIds = {}, events = [], channels = [], seenCh = {}, now = new Date();
+      var nowMin = now.getHours() * 60 + now.getMinutes();
+      var dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+      for (i = 0; i < jogos.length; i++) {
+        var j = jogos[i] || {}, tm = j.times || {};
+        var t1 = (tm.time1 && tm.time1.nome) || j.time1 || "", t2 = (tm.time2 && tm.time2.nome) || j.time2 || "";
+        if (!t1 || !t2) continue;
+        var st = evStatus(j.status);
+        if (st.ended) continue;
+        var i1 = (tm.time1 && tm.time1.img_url) || j.img_time1_url || "", i2 = (tm.time2 && tm.time2.img_url) || j.img_time2_url || "";
+        var p1 = tm.time1 && tm.time1.placar !== undefined ? tm.time1.placar : (j.placar_time1 !== undefined ? j.placar_time1 : 0);
+        var p2 = tm.time2 && tm.time2.placar !== undefined ? tm.time2.placar : (j.placar_time2 !== undefined ? j.placar_time2 : 0);
+        var evId = evHash(evNorm(t1) + "|" + evNorm(t2) + "|" + String(j.competicao || ""));
+        var comp = String(j.competicao || "Futebol");
+        if (!leagueIds[comp]) { leagueIds[comp] = evHash("liga|" + comp); leagues[leagueIds[comp]] = { name: comp, logo: "" }; }
+        var kick = String(j.horario || "").replace(/^\s+|\s+$/g, "");
+        var km = /^(\d{1,2}):(\d{2})/.exec(kick), ts = km ? dayStart + (parseInt(km[1], 10) * 60 + parseInt(km[2], 10)) * 60 : dayStart;
+        if (km) kick = ("0" + km[1]).slice(-2) + ":" + km[2];
+        // canais: nomes no proprio IPTV + sugestoes do jogosfut + lista do JSON
+        var found = evTeamMatches(t1, t2, live, gameCatIds), seen = {}, names = [], list = [];
+        var jfn = evJfFor(jf, t1, t2) || [];
+        for (k = 0; k < jfn.length; k++) names.push(jfn[k]);
+        var jc = j.canais || [];
+        for (k = 0; k < jc.length; k++) { if (jc[k] && jc[k].nome) names.push(jc[k].nome); }
+        for (k = 0; k < found.length; k++) { if (!seen[found[k].stream_id]) { seen[found[k].stream_id] = 1; list.push(found[k]); } }
+        for (k = 0; k < names.length && list.length < 8; k++) {
+          var ms = evMatchWithTriggers(names[k], live), q;
+          for (q = 0; q < ms.length && list.length < 8; q++) { if (!seen[ms[q].stream_id]) { seen[ms[q].stream_id] = 1; list.push(ms[q]); } }
+        }
+        if (!list.length) continue;
+        events.push({
+          id: evId, leagueId: leagueIds[comp],
+          teams: { home: { name: t1, logo: evImg(i1) }, away: { name: t2, logo: evImg(i2) } },
+          kick: kick, ts: ts, venue: { name: "", city: "" },
+          status: { code: st.code, class: st.class, label: st.label, elapsed: st.elapsed },
+          score: { home: Number(p1) || 0, away: Number(p2) || 0 }
+        });
+        for (k = 0; k < list.length; k++) {
+          var cid = list[k].stream_id;
+          // o mesmo canal pode transmitir mais de um jogo: id unico por (evento, canal)
+          channels.push({ id: cid, id_event: evId, name: t1 + " x " + t2 + (k > 0 ? " [ALT] " + (list[k].name || "") : "") });
+        }
+      }
+      return { leagues: leagues, events: events, channels: channels };
+    });
+  }
+
+  function evGetModel(authData) {
+    var key = [authData && authData.baseUrl, authData && authData.username].join("|");
+    var now = new Date().getTime();
+    if (evCache.promise && evCache.key === key && now - evCache.at < 60000) return evCache.promise;
+    evCache.key = key; evCache.at = now;
+    evCache.promise = evBuildModel(authData).catch(function () {
+      evCache.promise = null; return { leagues: {}, events: [], channels: [] };
+    });
+    return evCache.promise;
+  }
+
   function wrapApi(apiObj, authData) {
     var origValidate = apiObj.validateLoginCode;
     var origCheck = apiObj.checkSession;
@@ -1208,13 +1495,22 @@
       },
       fetchEventsLive: function (opts) {
         if (isXtreamPanel) {
-          return Promise.resolve({ success: true, data: { leagues: {}, events: [] } });
+          return evGetModel(authData).then(function (m) {
+            var live = [], i;
+            for (i = 0; i < m.events.length; i++) {
+              var c = m.events[i].status && m.events[i].status.class;
+              if (c === "live" || c === "break") live.push(m.events[i]);
+            }
+            return { success: true, data: { leagues: m.leagues, events: live } };
+          });
         }
         return origFetchEventsLive(opts);
       },
       fetchEventsAll: function (opts) {
         if (isXtreamPanel) {
-          return Promise.resolve({ success: true, data: { leagues: {}, events: [] } });
+          return evGetModel(authData).then(function (m) {
+            return { success: true, data: { leagues: m.leagues, events: m.events } };
+          });
         }
         return origFetchEventsAll(opts);
       }
