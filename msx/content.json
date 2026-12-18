@@ -1,0 +1,53 @@
+{
+  "headline": "IGC Media",
+  "pages": [
+    {
+      "items": [
+        {
+          "type": "default",
+          "layout": "0,0,6,3",
+          "color": "msx-glass",
+          "icon": "msx-white:tv",
+          "title": "LG / VIDAA (webOS novas)",
+          "headline": "IGC Media",
+          "text": "Abrir o player",
+          "action": "[settings:validate_links:0|link:https://igcivapp.github.io/lg/app/]",
+          "focus": true
+        },
+        {
+          "type": "default",
+          "layout": "6,0,6,3",
+          "color": "msx-glass",
+          "icon": "msx-white:tv",
+          "title": "LG antiga",
+          "headline": "IGC Media",
+          "text": "Abrir o player",
+          "action": "[settings:validate_links:0|link:https://igcivapp.github.io/lg-old/app/]",
+          "focus": false
+        },
+        {
+          "type": "default",
+          "layout": "0,3,6,3",
+          "color": "msx-glass",
+          "icon": "msx-white:tv",
+          "title": "Samsung",
+          "headline": "IGC Media",
+          "text": "Abrir o player",
+          "action": "[settings:validate_links:0|link:https://igcivapp.github.io/samsung/app/]",
+          "focus": false
+        },
+        {
+          "type": "default",
+          "layout": "6,3,6,3",
+          "color": "msx-glass",
+          "icon": "msx-white:tv",
+          "title": "Samsung antiga",
+          "headline": "IGC Media",
+          "text": "Abrir o player",
+          "action": "[settings:validate_links:0|link:https://igcivapp.github.io/samsung-old/app/]",
+          "focus": false
+        }
+      ]
+    }
+  ]
+}
