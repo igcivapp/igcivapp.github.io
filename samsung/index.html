@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>IGC Media</title>
+</head>
+<body style="background:#000;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;">
+  <p>Iniciando IGC Media...</p>
+  <script>
+    // Se for Smart TV (Tizen, webOS, MSX, etc.), abre o player de TV (/app/)
+    // Se for Celular, Tablet ou Computador, abre a versão Web (/web/)
+    var isTV = /Tizen|SmartTV|webOS|AppleTV|HbbTV|NetCast|Viera/i.test(navigator.userAgent);
+    if (isTV) {
+      location.href = "./app/";
+    } else {
+      location.href = "./web/";
+    }
+  </script>
+</body>
+</html>

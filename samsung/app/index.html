@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="pt-BR">
+
+<head>
+    <script src="./igc-config.js?v=1"></script>
+  <script src="./igc-bridge.js?v=1"></script>
+  <script type="module" crossorigin src="./assets/polyfills-AMafWonb.js"></script>
+
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="robots" content="noindex">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="Cache-Control" content="no-cache">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="-1">
+
+  <!-- Suporte a PWA / Instalação como App de Navegador -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="IGC Media" />
+  <link rel="manifest" href="./manifest.json" />
+
+  <link rel="icon" type="image/svg+xml" href="./assets/logo-a3EQaSm4.ico" />
+  <!-- <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script> -->
+  <link rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Roboto:wght@500;600;700&family=Poppins:wght@500;600;700&family=Noto+Sans+JP:wght@400;600;700&display=swap" />
+  <meta name="viewport" content="width=1920, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>IGC Media</title>
+  <script type="module" crossorigin src="./assets/index-DxbQVtdE.js?v=1"></script>
+  <link rel="modulepreload" crossorigin href="./assets/react-0DS0BYP9.js">
+  <link rel="stylesheet" crossorigin href="./assets/index-DLruz_77.css">
+
+  <style>
+    /* Fundo preto e eliminação de rolagem */
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      margin: 0;
+      padding: 0;
+      background-color: #000;
+      overflow: hidden;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    #root {
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Aviso elegante para celulares na vertical */
+    #rotate-screen-notice {
+      display: none;
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      background: radial-gradient(circle at center, #181924 0%, #08090d 100%);
+      z-index: 9999999;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      font-family: 'Poppins', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      text-align: center;
+      padding: 24px;
+      box-sizing: border-box;
+    }
+
+    .rotate-icon-wrapper {
+      width: 80px;
+      height: 80px;
+      margin-bottom: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      background: rgba(255, 75, 31, 0.12);
+      border: 1px solid rgba(255, 75, 31, 0.3);
+    }
+
+    .rotate-phone-svg {
+      width: 44px;
+      height: 44px;
+      animation: phone-rotate-anim 2.2s infinite ease-in-out;
+    }
+
+    @keyframes phone-rotate-anim {
+      0%, 15% { transform: rotate(0deg); }
+      55%, 75% { transform: rotate(-90deg); }
+      100% { transform: rotate(0deg); }
+    }
+
+    .rotate-notice-title {
+      font-size: 24px;
+      font-weight: 700;
+      margin-bottom: 12px;
+      color: #ffffff;
+      letter-spacing: -0.5px;
+    }
+
+    .rotate-notice-desc {
+      font-size: 15px;
+      color: #9ea3b5;
+      max-width: 320px;
+      line-height: 1.6;
+      margin-bottom: 24px;
+    }
+
+    .rotate-notice-tip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 10px 18px;
+      border-radius: 20px;
+      font-size: 13px;
+      color: #d1d5e5;
+      max-width: 320px;
+      line-height: 1.4;
+    }
+  </style>
+
+  <script type="module">import.meta.url;import("_").catch(()=>1);(async function*(){})().next();if(location.protocol!="file:"){window.__vite_is_modern_browser=true}</script>
+  <script type="module">!function(){if(window.__vite_is_modern_browser)return;console.warn("vite: loading legacy chunks, syntax error above and the same error below should be ignored");var e=document.getElementById("vite-legacy-polyfill"),n=document.createElement("script");n.src=e.src,n.onload=function(){System.import(document.getElementById('vite-legacy-entry').getAttribute('data-src'))},document.body.appendChild(n)}();</script>
+</head>
+
+<body>
+  <div id="root"></div>
+
+  <!-- Tela de orientação para celulares em pé -->
+  <div id="rotate-screen-notice">
+    <div class="rotate-icon-wrapper">
+      <svg class="rotate-phone-svg" viewBox="0 0 24 24" fill="none" stroke="#FF4B1F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+        <line x1="12" y1="18" x2="12.01" y2="18"></line>
+      </svg>
+    </div>
+    <div class="rotate-notice-title">Gire seu aparelho</div>
+    <div class="rotate-notice-desc">
+      Ative a <strong>Rotação Automática</strong> do seu celular e use o aparelho na horizontal para a melhor experiência.
+    </div>
+    <div class="rotate-notice-tip">
+      💡 No navegador: adicione à tela inicial para abrir como aplicativo sem barras!
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      function checkOrientation() {
+        var notice = document.getElementById('rotate-screen-notice');
+        if (!notice) return;
+
+        // Proteção total para PC / Desktop (Windows, Mac, Linux):
+        // NUNCA exibe o aviso de rotação em computadores, mesmo se a janela for redimensionada ou minimizada
+        var isDesktop = /Windows NT|Macintosh|X11|CrOS/i.test(navigator.userAgent) && 
+                        !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+        if (isDesktop) {
+          notice.style.display = 'none';
+          return;
+        }
+
+        // Dispositivos móveis reais (smartphones e tablets)
+        var isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+        var isPortrait = window.innerHeight > window.innerWidth;
+
+        if (isMobile && isPortrait) {
+          notice.style.display = 'flex';
+        } else {
+          notice.style.display = 'none';
+        }
+      }
+
+      checkOrientation();
+      window.addEventListener('load', checkOrientation);
+      window.addEventListener('resize', checkOrientation);
+      window.addEventListener('orientationchange', function () {
+        setTimeout(checkOrientation, 150);
+      });
+    })();
+
+    // Suporte a Tela Cheia Real no PC (remove as abas do Chrome e a barra de tarefas do Windows)
+    (function () {
+      function toggleFullScreen() {
+        if (!document.fullscreenElement) {
+          if (document.documentElement.requestFullscreen) {
+            document.documentElement.requestFullscreen().catch(function () {});
+          }
+        } else {
+          if (document.exitFullscreen) {
+            document.exitFullscreen().catch(function () {});
+          }
+        }
+      }
+
+      // 1. Atalho de duplo clique com o mouse em qualquer parte do vídeo/tela no PC
+      document.addEventListener('dblclick', function (e) {
+        // Ignora clique duplo se for em campos de texto/input
+        if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+        toggleFullScreen();
+      });
+
+      // 2. Atalho da tecla 'F' (padrão YouTube/Netflix) para entrar/sair de tela cheia
+      document.addEventListener('keydown', function (e) {
+        if ((e.key === 'f' || e.key === 'F') && !['INPUT', 'TEXTAREA'].includes(e.target.tagName)) {
+          e.preventDefault();
+          toggleFullScreen();
+        }
+      });
+
+      // 3. Sincronização automática quando o player expande o vídeo
+      var fsObserver = new MutationObserver(function () {
+        var isPlayerFs = !!document.querySelector('.de-fs-inapp');
+        if (isPlayerFs && !document.fullscreenElement) {
+          if (document.documentElement.requestFullscreen) {
+            document.documentElement.requestFullscreen().catch(function () {});
+          }
+        } else if (!isPlayerFs && document.fullscreenElement) {
+          if (document.exitFullscreen) {
+            document.exitFullscreen().catch(function () {});
+          }
+        }
+      });
+
+      function initObserver() {
+        var root = document.getElementById('root');
+        if (root) {
+          fsObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+        }
+      }
+
+      if (document.readyState === 'loading') {
+        window.addEventListener('DOMContentLoaded', initObserver);
+      } else {
+        initObserver();
+      }
+    })();
+  </script>
+
+  <script nomodule>!function(){var e=document,t=e.createElement("script");if(!("noModule"in t)&&"onbeforeload"in t){var n=!1;e.addEventListener("beforeload",(function(e){if(e.target===t)n=!0;else if(!e.target.hasAttribute("nomodule")||!n)return;e.preventDefault()}),!0),t.type="module",t.src=".",e.head.appendChild(t),t.remove()}}();</script>
+  <script nomodule crossorigin id="vite-legacy-polyfill" src="./assets/polyfills-legacy-CIXnCYQa.js"></script>
+  <script nomodule crossorigin id="vite-legacy-entry" data-src="./assets/index-legacy-0NG32boB.js?v=1">System.import(document.getElementById('vite-legacy-entry').getAttribute('data-src'))</script>
+</body>
+
+</html>

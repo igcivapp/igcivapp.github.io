@@ -1,0 +1,788 @@
+<!doctype html>
+<html lang="pt-BR">
+
+<head>
+    <script src="./igc-config.js?v=1"></script>
+  <script src="./igc-bridge.js?v=1"></script>
+  <script type="module" crossorigin src="./assets/polyfills-AMafWonb.js"></script>
+
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="robots" content="noindex">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="Cache-Control" content="no-cache">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="-1">
+
+  <!-- Suporte a PWA / Instalação como App de Navegador -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="IGC Media" />
+  <link rel="manifest" href="./manifest.json" />
+
+  <link rel="icon" type="image/svg+xml" href="./assets/logo-a3EQaSm4.ico" />
+  <!-- <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script> -->
+  <link rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Roboto:wght@500;600;700&family=Poppins:wght@500;600;700&family=Noto+Sans+JP:wght@400;600;700&display=swap" />
+  <meta name="viewport" content="width=1920, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>IGC Media (Samsung Antiga)</title>
+
+  <!-- Polyfills para Samsung Tizen antigas (Chromium 47-69) + Registro de teclas Tizen + Resgate de Foco -->
+  <script>
+    (function () {
+      try {
+        if (typeof globalThis === 'undefined') window.globalThis = window;
+      } catch (e) {}
+
+      // Object.values / Object.entries / Object.fromEntries (Chromium < 54 / < 73)
+      if (typeof Object.values !== 'function') {
+        Object.values = function (obj) {
+          if (obj === null || obj === undefined) throw new TypeError('Cannot convert undefined or null to object');
+          var o = Object(obj), keys = Object.keys(o), res = [];
+          for (var i = 0; i < keys.length; i++) res.push(o[keys[i]]);
+          return res;
+        };
+      }
+      if (typeof Object.entries !== 'function') {
+        Object.entries = function (obj) {
+          if (obj === null || obj === undefined) throw new TypeError('Cannot convert undefined or null to object');
+          var o = Object(obj), keys = Object.keys(o), res = [];
+          for (var i = 0; i < keys.length; i++) res.push([keys[i], o[keys[i]]]);
+          return res;
+        };
+      }
+      if (typeof Object.fromEntries !== 'function') {
+        Object.fromEntries = function (entries) {
+          var obj = {};
+          if (!entries) return obj;
+          for (var i = 0; i < entries.length; i++) {
+            var pair = entries[i];
+            if (pair && pair.length >= 2) obj[pair[0]] = pair[1];
+          }
+          return obj;
+        };
+      }
+
+      // Number helpers
+      if (typeof Number.isFinite !== 'function') {
+        Number.isFinite = function (v) { return typeof v === 'number' && isFinite(v); };
+      }
+      if (typeof Number.isInteger !== 'function') {
+        Number.isInteger = function (v) { return typeof v === 'number' && isFinite(v) && Math.floor(v) === v; };
+      }
+      if (typeof Number.isNaN !== 'function') {
+        Number.isNaN = function (v) { return typeof v === 'number' && isNaN(v); };
+      }
+
+      // String helpers (padStart / padEnd / includes / startsWith / endsWith / matchAll)
+      if (!String.prototype.padStart) {
+        String.prototype.padStart = function (targetLength, padString) {
+          var s = String(this);
+          targetLength = targetLength >> 0;
+          padString = String(typeof padString !== 'undefined' ? padString : ' ');
+          if (s.length >= targetLength || padString === '') return s;
+          var len = targetLength - s.length;
+          while (padString.length < len) padString += padString;
+          return padString.slice(0, len) + s;
+        };
+      }
+      if (!String.prototype.padEnd) {
+        String.prototype.padEnd = function (targetLength, padString) {
+          var s = String(this);
+          targetLength = targetLength >> 0;
+          padString = String(typeof padString !== 'undefined' ? padString : ' ');
+          if (s.length >= targetLength || padString === '') return s;
+          var len = targetLength - s.length;
+          while (padString.length < len) padString += padString;
+          return s + padString.slice(0, len);
+        };
+      }
+      if (!String.prototype.includes) {
+        String.prototype.includes = function (search, start) {
+          if (typeof start !== 'number') start = 0;
+          if (start + search.length > this.length) return false;
+          return this.indexOf(search, start) !== -1;
+        };
+      }
+      if (!String.prototype.startsWith) {
+        String.prototype.startsWith = function (search, pos) {
+          pos = !pos || pos < 0 ? 0 : +pos;
+          return this.substring(pos, pos + search.length) === search;
+        };
+      }
+      if (!String.prototype.endsWith) {
+        String.prototype.endsWith = function (search, thisLen) {
+          if (thisLen === undefined || thisLen > this.length) thisLen = this.length;
+          return this.substring(thisLen - search.length, thisLen) === search;
+        };
+      }
+      if (!String.prototype.matchAll) {
+        String.prototype.matchAll = function (rx) {
+          var str = String(this), flags = rx.flags || (rx.global ? 'g' : '') + (rx.ignoreCase ? 'i' : '') + (rx.multiline ? 'm' : '');
+          if (flags.indexOf('g') === -1) flags += 'g';
+          var re = new RegExp(rx.source, flags), matches = [], m;
+          while ((m = re.exec(str)) !== null) {
+            matches.push(m);
+            if (m[0] === '') re.lastIndex++;
+          }
+          return matches;
+        };
+      }
+
+      // Array helpers (includes / flat / flatMap -> Chromium < 47 / < 69)
+      if (!Array.prototype.includes) {
+        Array.prototype.includes = function (searchElement, fromIndex) {
+          var len = this.length >>> 0;
+          if (len === 0) return false;
+          var n = (fromIndex | 0);
+          var k = Math.max(n >= 0 ? n : len - Math.abs(n), 0);
+          while (k < len) {
+            if (this[k] === searchElement || (Number.isNaN(this[k]) && Number.isNaN(searchElement))) return true;
+            k++;
+          }
+          return false;
+        };
+      }
+      if (!Array.prototype.flat) {
+        Array.prototype.flat = function (depth) {
+          var d = depth === undefined ? 1 : Number(depth) || 0;
+          var res = [];
+          (function flatten(arr, lvl) {
+            for (var i = 0; i < arr.length; i++) {
+              if (Array.isArray(arr[i]) && lvl > 0) flatten(arr[i], lvl - 1);
+              else res.push(arr[i]);
+            }
+          })(this, d);
+          return res;
+        };
+      }
+      if (!Array.prototype.flatMap) {
+        Array.prototype.flatMap = function (fn, thisArg) {
+          return this.map(fn, thisArg).flat(1);
+        };
+      }
+
+      // Promise helpers
+      if (typeof Promise !== 'undefined') {
+        if (typeof Promise.allSettled !== 'function') {
+          Promise.allSettled = function (promises) {
+            return Promise.all(Array.from(promises).map(function (p) {
+              return Promise.resolve(p).then(
+                function (val) { return { status: 'fulfilled', value: val }; },
+                function (err) { return { status: 'rejected', reason: err }; }
+              );
+            }));
+          };
+        }
+        if (!Promise.prototype.finally) {
+          Promise.prototype.finally = function (cb) {
+            var P = this.constructor;
+            return this.then(
+              function (val) { return P.resolve(cb()).then(function () { return val; }); },
+              function (err) { return P.resolve(cb()).then(function () { throw err; }); }
+            );
+          };
+        }
+      }
+
+      if (typeof window.queueMicrotask !== 'function') {
+        window.queueMicrotask = function (cb) { Promise.resolve().then(cb); };
+      }
+
+      if (typeof NodeList !== 'undefined' && NodeList.prototype && !NodeList.prototype.forEach) {
+        NodeList.prototype.forEach = Array.prototype.forEach;
+      }
+
+      // DOM helpers (scrollTo / scrollBy / matches / closest / remove)
+      try {
+        if (typeof Element !== 'undefined') {
+          if (!Element.prototype.remove) {
+            Element.prototype.remove = function () { if (this.parentNode) this.parentNode.removeChild(this); };
+          }
+          if (!Element.prototype.scrollTo) {
+            Element.prototype.scrollTo = function (optsOrX, y) {
+              if (typeof optsOrX === 'object' && optsOrX !== null) {
+                if (typeof optsOrX.top === 'number') this.scrollTop = optsOrX.top;
+                if (typeof optsOrX.left === 'number') this.scrollLeft = optsOrX.left;
+              } else {
+                if (typeof optsOrX === 'number') this.scrollLeft = optsOrX;
+                if (typeof y === 'number') this.scrollTop = y;
+              }
+            };
+          }
+          if (!Element.prototype.scrollBy) {
+            Element.prototype.scrollBy = function (optsOrX, y) {
+              if (typeof optsOrX === 'object' && optsOrX !== null) {
+                if (typeof optsOrX.top === 'number') this.scrollTop += optsOrX.top;
+                if (typeof optsOrX.left === 'number') this.scrollLeft += optsOrX.left;
+              } else {
+                if (typeof optsOrX === 'number') this.scrollLeft += optsOrX;
+                if (typeof y === 'number') this.scrollTop += y;
+              }
+            };
+          }
+          if (!Element.prototype.matches) {
+            Element.prototype.matches = Element.prototype.webkitMatchesSelector || Element.prototype.msMatchesSelector || function () { return false; };
+          }
+          if (!Element.prototype.closest) {
+            Element.prototype.closest = function (s) {
+              var el = this;
+              while (el && el.nodeType === 1) {
+                if (el.matches(s)) return el;
+                el = el.parentElement || el.parentNode;
+              }
+              return null;
+            };
+          }
+        }
+      } catch (e) {}
+
+      // ResizeObserver / IntersectionObserver / AbortController fallbacks (Chromium < 66)
+      if (typeof window.ResizeObserver === 'undefined') {
+        window.ResizeObserver = function (cb) {
+          this._cb = cb;
+          this._els = [];
+          this._onResize = function () {
+            if (typeof cb === 'function') {
+              try {
+                cb(this._els.map(function (el) {
+                  var r = el && el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
+                  return { target: el, contentRect: r };
+                }), this);
+              } catch (err) {}
+            }
+          }.bind(this);
+        };
+        window.ResizeObserver.prototype.observe = function (el) {
+          if (el && this._els.indexOf(el) === -1) this._els.push(el);
+          if (this._els.length === 1) window.addEventListener('resize', this._onResize);
+          var self = this;
+          setTimeout(function () { self._onResize(); }, 0);
+        };
+        window.ResizeObserver.prototype.unobserve = function (el) {
+          this._els = this._els.filter(function (x) { return x !== el; });
+        };
+        window.ResizeObserver.prototype.disconnect = function () {
+          this._els = [];
+          window.removeEventListener('resize', this._onResize);
+        };
+      }
+
+      if (typeof window.IntersectionObserver === 'undefined') {
+        window.IntersectionObserver = function (cb) { this._cb = cb; };
+        window.IntersectionObserver.prototype.observe = function (el) {
+          var cb = this._cb, self = this;
+          setTimeout(function () {
+            try { cb([{ isIntersecting: true, intersectionRatio: 1, target: el }], self); } catch (err) {}
+          }, 0);
+        };
+        window.IntersectionObserver.prototype.unobserve = function () {};
+        window.IntersectionObserver.prototype.disconnect = function () {};
+      }
+
+      if (typeof window.AbortController === 'undefined') {
+        window.AbortController = function () {
+          this.signal = { aborted: false, addEventListener: function () {}, removeEventListener: function () {} };
+          this.abort = function () { this.signal.aborted = true; };
+        };
+      }
+
+      // Registra teclas do controle Samsung Tizen (se API tizen estiver presente)
+      function registerSamsungKeys() {
+        try {
+          if (typeof tizen !== 'undefined' && tizen.tvinputdevice) {
+            var keys = ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaFastForward', 'MediaRewind', 'Return', 'Exit', 'ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue'];
+            if (typeof tizen.tvinputdevice.registerKeyBatch === 'function') {
+              tizen.tvinputdevice.registerKeyBatch(keys);
+            } else if (typeof tizen.tvinputdevice.registerKey === 'function') {
+              for (var i = 0; i < keys.length; i++) {
+                try { tizen.tvinputdevice.registerKey(keys[i]); } catch (rk) {}
+              }
+            }
+          }
+        } catch (e) {}
+      }
+      registerSamsungKeys();
+      window.addEventListener('load', registerSamsungKeys);
+
+      // Resgate de foco espacial caso o foco seja perdido em Tizen antigas
+      window.addEventListener('keydown', function (e) {
+        var kc = e.keyCode || e.which || 0;
+        var k = String(e.key || '');
+        if ([37, 38, 39, 40, 13].indexOf(kc) === -1 && ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Enter'].indexOf(k) === -1) {
+          return;
+        }
+        var ke = window.__SAMSUNG_KE__;
+        if (!ke || typeof ke.getCurrentFocusKey !== 'function' || typeof ke.setFocus !== 'function') return;
+        var sn = ke.SpatialNavigation || ke;
+        var fcMap = sn && sn.focusableComponents ? sn.focusableComponents : null;
+        var cur = ke.getCurrentFocusKey();
+        var comp = (cur && fcMap) ? fcMap[cur] : null;
+        var compNode = (comp && comp.node) ? comp.node : null;
+        if (cur && compNode && document.body.contains(compNode)) return;
+        var curEl = cur ? document.querySelector('[data-focus-key="' + String(cur).replace(/"/g, '\\"') + '"]') : null;
+        if (cur && curEl) return;
+
+        var target = document.querySelector('[data-focus-key="input-user"]') ||
+                     document.querySelector('[data-focus-key="player-play"]') ||
+                     document.querySelector('[data-focus-key="act-continue"]') ||
+                     document.querySelector('[data-focus-key="act-watch"]') ||
+                     document.querySelector('[data-focus-key="act-play"]') ||
+                     document.querySelector('[data-focus-key="end-next"]') ||
+                     document.querySelector('[data-focus-key="end-back"]') ||
+                     document.querySelector('.channel-list-wrapper [data-focus-key^="ch-"]') ||
+                     document.querySelector('.category-list-container .category-row.selected[data-focus-key]') ||
+                     document.querySelector('.category-list-container [data-focus-key^="category-"]') ||
+                     document.querySelector('[data-focus-key="slide-hero:watch"]') ||
+                     document.querySelector('[data-focus-key="s-key-a"]') ||
+                     document.querySelector('[data-focus-key="login-button"]') ||
+                     document.querySelector('[data-focus-key]:not([data-focus-key="appbar-back"])') ||
+                     document.querySelector('[data-focus-key]');
+        if (target) {
+          var tk = target.getAttribute('data-focus-key');
+          if (tk) {
+            if (sn && typeof sn.updateAllLayouts === 'function') {
+              try { sn.updateAllLayouts(); } catch (err) {}
+            }
+            try { ke.setFocus(tk); } catch (err) {}
+            if (tk === 'appbar-back' && (kc === 13 || k === 'Enter')) {
+              e.preventDefault();
+              e.stopPropagation();
+              if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+            }
+          }
+        }
+      }, true);
+
+      window.addEventListener('unhandledrejection', function (e) {
+        if (e && e.reason && (e.reason.name === 'AbortError' || e.reason.name === 'NotAllowedError')) {
+          e.preventDefault();
+        }
+      });
+    })();
+  </script>
+  <script type="module" crossorigin src="./assets/index-DxbQVtdE.js?v=1"></script>
+  <link rel="modulepreload" crossorigin href="./assets/react-0DS0BYP9.js">
+  <link rel="stylesheet" crossorigin href="./assets/index-DLruz_77.css">
+
+  <style>
+    /* Fundo preto e eliminação de rolagem */
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      margin: 0;
+      padding: 0;
+      background-color: #000;
+      overflow: hidden;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    #root {
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Aviso elegante para celulares na vertical */
+    #rotate-screen-notice {
+      display: none;
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      background: radial-gradient(circle at center, #181924 0%, #08090d 100%);
+      z-index: 9999999;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      font-family: 'Poppins', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      text-align: center;
+      padding: 24px;
+      box-sizing: border-box;
+    }
+
+    .rotate-icon-wrapper {
+      width: 80px;
+      height: 80px;
+      margin-bottom: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      background: rgba(255, 75, 31, 0.12);
+      border: 1px solid rgba(255, 75, 31, 0.3);
+    }
+
+    .rotate-phone-svg {
+      width: 44px;
+      height: 44px;
+      animation: phone-rotate-anim 2.2s infinite ease-in-out;
+    }
+
+    @keyframes phone-rotate-anim {
+      0%, 15% { transform: rotate(0deg); }
+      55%, 75% { transform: rotate(-90deg); }
+      100% { transform: rotate(0deg); }
+    }
+
+    .rotate-notice-title {
+      font-size: 24px;
+      font-weight: 700;
+      margin-bottom: 12px;
+      color: #ffffff;
+      letter-spacing: -0.5px;
+    }
+
+    .rotate-notice-desc {
+      font-size: 15px;
+      color: #9ea3b5;
+      max-width: 320px;
+      line-height: 1.6;
+      margin-bottom: 24px;
+    }
+
+    .rotate-notice-tip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 10px 18px;
+      border-radius: 20px;
+      font-size: 13px;
+      color: #d1d5e5;
+      max-width: 320px;
+      line-height: 1.4;
+    }
+
+    /* =====================================================================
+       OTIMIZAÇÕES SAMSUNG TIZEN ANTIGA (Chromium 47-69)
+       Corrige tela de login sem fragmentos, remove círculos azuis/roxos
+       sem blur e garante visibilidade total e desempenho sem travamentos.
+       ===================================================================== */
+    html, body, * {
+      scroll-behavior: auto !important;
+      will-change: auto !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+
+    .tv-login {
+      color: #ffffff !important;
+      background: #0f0e13 !important;
+      background-image: linear-gradient(160deg, #0f0e13 0%, #1b1921 100%) !important;
+    }
+
+    .tv-login:before {
+      background-image: url(./assets/login-Bf9gDv4Q.webp) !important;
+      opacity: 0.18 !important;
+      filter: none !important;
+      transform: none !important;
+      animation: none !important;
+    }
+
+    /* Remove os 2 círculos sólidos azul/roxo que ficavam sem desfoque nas Samsungs antigas */
+    .tv-login__bg:before,
+    .tv-login__bg:after {
+      display: none !important;
+    }
+
+    .tv-card {
+      max-width: 32vw !important;
+      border-radius: 10px !important;
+      background: rgba(25, 23, 30, 0.88) !important;
+      box-shadow: none !important;
+    }
+
+    .tv-field__label {
+      color: #c2c1c9 !important;
+    }
+
+    .tv-field__tile {
+      min-height: 60px !important;
+      border-radius: 8px !important;
+      background: rgba(255, 255, 255, 0.09) !important;
+    }
+
+    .tv-field__tile[data-focused="true"] {
+      border-color: #ffffff !important;
+      background: rgba(255, 255, 255, 0.18) !important;
+    }
+
+    .tv-field__tile[data-editing="true"] {
+      border-color: #00aaff !important;
+      background: rgba(255, 255, 255, 0.18) !important;
+    }
+
+    .tv-btn {
+      border-radius: 8px !important;
+      box-shadow: none !important;
+    }
+
+    .tv-btn:hover,
+    .tv-btn[data-focused="true"] {
+      background: #00aaff !important;
+      color: #ffffff !important;
+      transform: none !important;
+      box-shadow: none !important;
+    }
+
+    .tv-demo-btn {
+      border-radius: 8px !important;
+      box-shadow: none !important;
+    }
+
+    .tv-demo-btn:hover,
+    .tv-demo-btn[data-focused="true"] {
+      background: #00aaff !important;
+      border-color: #00aaff !important;
+      color: #ffffff !important;
+      box-shadow: none !important;
+    }
+
+    .tv-hints {
+      color: #c2c1c9 !important;
+    }
+
+    .movie-modal-overlay,
+    .error-modal-overlay,
+    .feedback-overlay,
+    .blocked-overlay {
+      background: rgba(8, 10, 16, 0.94) !important;
+    }
+
+    .appbar {
+      background: rgba(10, 12, 18, 0.95) !important;
+    }
+
+    .film-title {
+      background: rgba(0, 0, 0, 0.78) !important;
+    }
+
+    .streaming-row-wrap,
+    .streaming-card,
+    .status-message__container,
+    .fade-in-up {
+      animation: none !important;
+      transition: none !important;
+      opacity: 1 !important;
+      transform: none !important;
+    }
+
+    img[data-fade],
+    img[data-fade][data-loaded="true"] {
+      opacity: 1 !important;
+      filter: none !important;
+      transform: none !important;
+      transition: none !important;
+      backface-visibility: visible !important;
+    }
+
+    .channel-button[data-focused="true"],
+    .channel-button:focus {
+      background: rgba(230, 230, 230, 0.16) !important;
+      color: #ffffff !important;
+      outline: 2px solid rgba(255, 255, 255, 0.9) !important;
+      outline-offset: -2px !important;
+    }
+
+    .channel-row.selected .channel-button[data-focused="true"],
+    .channel-row.selected .channel-button:focus {
+      background: #e6e6e6 !important;
+      color: #2c2c2c !important;
+      outline: 2px solid #ffffff !important;
+      outline-offset: -2px !important;
+    }
+
+    .category-list-container,
+    .channel-list-wrapper,
+    .scv-section {
+      content-visibility: visible !important;
+      contain: none !important;
+    }
+
+    /* Fallbacks para Flexbox gap em Tizen < 84 */
+    .fs-footer-row > * + *,
+    .sov-next-actions > * + * {
+      margin-left: 10px !important;
+    }
+    .sf-toast-tray > * + * {
+      margin-top: 10px !important;
+    }
+
+    /* Teclado da Busca sem calc(var()) */
+    .s-left { padding-right: 18px !important; }
+    .s-querybox { margin-bottom: 14px !important; }
+    .s-kbd { max-height: none !important; }
+    .s-kbd-grid {
+      display: flex !important;
+      flex-wrap: wrap !important;
+      margin-left: -4px !important;
+      margin-right: -4px !important;
+      margin-bottom: 12px !important;
+    }
+    .s-kbd-grid .s-key {
+      width: 15.2% !important;
+      height: 46px !important;
+      margin: 0 0.7% 8px 0.7% !important;
+      box-sizing: border-box !important;
+      border: 2px solid transparent !important;
+    }
+    .s-key[data-focused="true"],
+    .s-key:focus {
+      border: 2px solid #ffffff !important;
+      background: rgba(255, 255, 255, 0.2) !important;
+    }
+
+    .episodes-row { display: flex !important; }
+    .ep-card { box-shadow: none !important; margin-right: 10px !important; }
+    .ep-card[data-focused="true"],
+    .ep-card:focus,
+    .season-tab[data-focused="true"],
+    .season-tab:focus,
+    .series-act-btn[data-focused="true"],
+    .series-act-btn:focus {
+      border: 2px solid #ffffff !important;
+      outline: none !important;
+    }
+
+    /* Fallbacks Flexbox para display:grid (ausente em Tizen 3.0 / Chromium 47) */
+    .sov-icon {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+    }
+    .sov-end-overlay {
+      display: flex !important;
+      flex-direction: column !important;
+      justify-content: space-between !important;
+    }
+  </style>
+
+  <script type="module">import.meta.url;import("_").catch(()=>1);(async function*(){})().next();if(location.protocol!="file:"){window.__vite_is_modern_browser=true}</script>
+  <script type="module">!function(){if(window.__vite_is_modern_browser)return;console.warn("vite: loading legacy chunks, syntax error above and the same error below should be ignored");var e=document.getElementById("vite-legacy-polyfill"),n=document.createElement("script");n.src=e.src,n.onload=function(){System.import(document.getElementById('vite-legacy-entry').getAttribute('data-src'))},document.body.appendChild(n)}();</script>
+</head>
+
+<body>
+  <div id="root"></div>
+
+  <!-- Tela de orientação para celulares em pé -->
+  <div id="rotate-screen-notice">
+    <div class="rotate-icon-wrapper">
+      <svg class="rotate-phone-svg" viewBox="0 0 24 24" fill="none" stroke="#FF4B1F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+        <line x1="12" y1="18" x2="12.01" y2="18"></line>
+      </svg>
+    </div>
+    <div class="rotate-notice-title">Gire seu aparelho</div>
+    <div class="rotate-notice-desc">
+      Ative a <strong>Rotação Automática</strong> do seu celular e use o aparelho na horizontal para a melhor experiência.
+    </div>
+    <div class="rotate-notice-tip">
+      💡 No navegador: adicione à tela inicial para abrir como aplicativo sem barras!
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      function checkOrientation() {
+        var notice = document.getElementById('rotate-screen-notice');
+        if (!notice) return;
+
+        // Proteção total para PC / Desktop (Windows, Mac, Linux):
+        // NUNCA exibe o aviso de rotação em computadores, mesmo se a janela for redimensionada ou minimizada
+        var isDesktop = /Windows NT|Macintosh|X11|CrOS/i.test(navigator.userAgent) && 
+                        !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+        if (isDesktop) {
+          notice.style.display = 'none';
+          return;
+        }
+
+        // Dispositivos móveis reais (smartphones e tablets)
+        var isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+        var isPortrait = window.innerHeight > window.innerWidth;
+
+        if (isMobile && isPortrait) {
+          notice.style.display = 'flex';
+        } else {
+          notice.style.display = 'none';
+        }
+      }
+
+      checkOrientation();
+      window.addEventListener('load', checkOrientation);
+      window.addEventListener('resize', checkOrientation);
+      window.addEventListener('orientationchange', function () {
+        setTimeout(checkOrientation, 150);
+      });
+    })();
+
+    // Suporte a Tela Cheia Real no PC (remove as abas do Chrome e a barra de tarefas do Windows)
+    (function () {
+      function toggleFullScreen() {
+        if (!document.fullscreenElement) {
+          if (document.documentElement.requestFullscreen) {
+            document.documentElement.requestFullscreen().catch(function () {});
+          }
+        } else {
+          if (document.exitFullscreen) {
+            document.exitFullscreen().catch(function () {});
+          }
+        }
+      }
+
+      // 1. Atalho de duplo clique com o mouse em qualquer parte do vídeo/tela no PC
+      document.addEventListener('dblclick', function (e) {
+        // Ignora clique duplo se for em campos de texto/input
+        if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+        toggleFullScreen();
+      });
+
+      // 2. Atalho da tecla 'F' (padrão YouTube/Netflix) para entrar/sair de tela cheia
+      document.addEventListener('keydown', function (e) {
+        if ((e.key === 'f' || e.key === 'F') && !['INPUT', 'TEXTAREA'].includes(e.target.tagName)) {
+          e.preventDefault();
+          toggleFullScreen();
+        }
+      });
+
+      // 3. Sincronização automática quando o player expande o vídeo
+      var fsObserver = new MutationObserver(function () {
+        var isPlayerFs = !!document.querySelector('.de-fs-inapp');
+        if (isPlayerFs && !document.fullscreenElement) {
+          if (document.documentElement.requestFullscreen) {
+            document.documentElement.requestFullscreen().catch(function () {});
+          }
+        } else if (!isPlayerFs && document.fullscreenElement) {
+          if (document.exitFullscreen) {
+            document.exitFullscreen().catch(function () {});
+          }
+        }
+      });
+
+      function initObserver() {
+        var root = document.getElementById('root');
+        if (root) {
+          fsObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+        }
+      }
+
+      if (document.readyState === 'loading') {
+        window.addEventListener('DOMContentLoaded', initObserver);
+      } else {
+        initObserver();
+      }
+    })();
+  </script>
+
+  <script nomodule>!function(){var e=document,t=e.createElement("script");if(!("noModule"in t)&&"onbeforeload"in t){var n=!1;e.addEventListener("beforeload",(function(e){if(e.target===t)n=!0;else if(!e.target.hasAttribute("nomodule")||!n)return;e.preventDefault()}),!0),t.type="module",t.src=".",e.head.appendChild(t),t.remove()}}();</script>
+  <script nomodule crossorigin id="vite-legacy-polyfill" src="./assets/polyfills-legacy-CIXnCYQa.js"></script>
+  <script nomodule crossorigin id="vite-legacy-entry" data-src="./assets/index-legacy-0NG32boB.js?v=1">System.import(document.getElementById('vite-legacy-entry').getAttribute('data-src'))</script>
+</body>
+
+</html>

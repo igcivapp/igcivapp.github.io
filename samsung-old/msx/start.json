@@ -1,0 +1,6 @@
+{
+  "name": "IGC Media",
+  "version": "1.0.0",
+  "parameter": "content:https://igcivapp.github.io/samsung-old/msx/content.json",
+  "welcome": "none"
+}
