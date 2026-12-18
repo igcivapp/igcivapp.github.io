@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>IGC Media</title>
+<style>
+html,body{margin:0;height:100%;background:#0b0b12;color:#fff;font-family:Arial,sans-serif}
+.w{padding:70px 100px}
+h1{font-size:54px;margin:0 0 10px}p{font-size:28px;opacity:.8;margin:0 0 40px}
+.g{display:block}
+a.b{display:block;width:760px;box-sizing:border-box;margin:0 0 22px;padding:28px 34px;font-size:38px;font-weight:bold;color:#fff;background:#1d1d2b;border:4px solid transparent;border-radius:14px;text-decoration:none}
+a.b.f{border-color:#ff4b4b;background:#2b1d1d}
+#s{display:none}
+</style></head><body>
+<div class="w" id="s">
+<h1>IGC Media</h1>
+<p>Escolha o seu aparelho (so na primeira vez):</p>
+<div class="g">
+<a class="b" href="#" data-d="lg">LG / VIDAA</a>
+<a class="b" href="#" data-d="lg-old">LG antiga</a>
+<a class="b" href="#" data-d="samsung">Samsung</a>
+<a class="b" href="#" data-d="samsung-old">Samsung antiga</a>
+</div></div>
+<script>
+(function(){
+  var valid={"lg":1,"lg-old":1,"samsung":1,"samsung-old":1};
+  var base=location.href.split("?")[0].replace(/go\/(index\.html)?$/,"");
+  var reset=/[?&]trocar=1/.test(location.search), cur=null;
+  try{cur=localStorage.getItem("igc_dev");}catch(e){}
+  function open(d){ location.href=base+d+"/app/"; }
+  if(cur&&valid[cur]&&!reset){ open(cur); return; }
+  document.getElementById("s").style.display="block";
+  var bs=document.getElementsByTagName("a"), i=0, n=bs.length;
+  function foc(k){ i=(k+n)%n; for(var j=0;j<n;j++) bs[j].className="b"+(j===i?" f":""); bs[i].focus&&bs[i].focus(); }
+  function pick(d){ try{localStorage.setItem("igc_dev",d);}catch(e){} open(d); }
+  for(var k=0;k<n;k++){ (function(b){ b.onclick=function(){pick(b.getAttribute("data-d"));return false;}; })(bs[k]); }
+  document.onkeydown=function(e){
+    var c=e.keyCode;
+    if(c===40||c===39){foc(i+1);e.preventDefault();}
+    else if(c===38||c===37){foc(i-1);e.preventDefault();}
+    else if(c===13){pick(bs[i].getAttribute("data-d"));e.preventDefault();}
+  };
+  foc(0);
+})();
+</script></body></html>
