@@ -300,10 +300,124 @@
     return toBase64Utf8(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
 
-  function wrapStreamUrls(urls, streamType) {
+
+  /* ===== DNS público (DNS-over-HTTPS) =====
+     O navegador/WebView não deixa o app trocar o DNS do sistema. Então, quando o cliente escolhe Google/Cloudflare/Quad9,
+     o app resolve o nome do servidor Xtream por DoH e troca o nome pelo IP nas chamadas http://.
+     Em servidores https:// não dá para trocar (o certificado é do nome), então esses seguem normal. */
+  var DNS_PROVIDERS = {
+    google: { url: "https://dns.google/resolve?type=A&name=", accept: "" },
+    cloudflare: { url: "https://cloudflare-dns.com/dns-query?type=A&name=", accept: "application/dns-json" },
+    quad9: { url: "https://dns.quad9.net:5053/dns-query?type=A&name=", accept: "application/dns-json" }
+  };
+  var dnsCache = {};
+  var dnsPending = {};
+
+  function dnsMode() {
+    try {
+      var m = global.localStorage.getItem("igc_dns");
+      if (m && DNS_PROVIDERS[m]) return m;
+    } catch (e) {}
+    return "off";
+  }
+  function dnsParse(url) {
+    var m = /^http:\/\/([^\/:?#]+)(:\d+)?([\/?#].*)?$/i.exec(String(url || ""));
+    if (!m) return null;
+    var host = m[1];
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.indexOf("[") !== -1) return null;
+    return { host: host.toLowerCase(), port: m[2] || "", rest: m[3] || "" };
+  }
+  function dnsLookup(host) {
+    var mode = dnsMode();
+    if (mode === "off") return Promise.resolve(null);
+    var key = mode + "|" + host;
+    var c = dnsCache[key];
+    if (c && c.exp > Date.now()) return Promise.resolve(c.ip);
+    if (dnsPending[key]) return dnsPending[key];
+    var prov = DNS_PROVIDERS[mode];
+    var ctl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 4000) : null;
+    var opts = {};
+    if (ctl) opts.signal = ctl.signal;
+    if (prov.accept) opts.headers = { accept: prov.accept };
+    var pr = global.fetch(prov.url + encodeURIComponent(host), opts).then(function (r) {
+      return r.json();
+    }).then(function (j) {
+      var ip = null, ttl = 300;
+      var ans = (j && j.Answer) || [];
+      for (var i = 0; i < ans.length; i++) {
+        if (ans[i] && ans[i].type === 1 && /^\d{1,3}(\.\d{1,3}){3}$/.test(String(ans[i].data || ""))) {
+          ip = ans[i].data; ttl = Math.min(Math.max(Number(ans[i].TTL) || 300, 60), 600); break;
+        }
+      }
+      dnsCache[key] = { ip: ip, exp: Date.now() + (ip ? ttl * 1000 : 60000) };
+      return ip;
+    }).catch(function () {
+      dnsCache[key] = { ip: null, exp: Date.now() + 60000 };
+      return null;
+    }).then(function (ip) {
+      if (timer) clearTimeout(timer);
+      delete dnsPending[key];
+      return ip;
+    });
+    dnsPending[key] = pr;
+    return pr;
+  }
+  function dnsRewriteSync(url, startLookup) {
+    if (dnsMode() === "off") return url;
+    var p = dnsParse(url);
+    if (!p) return url;
+    var c = dnsCache[dnsMode() + "|" + p.host];
+    if (c && c.exp > Date.now()) {
+      return c.ip ? ("http://" + c.ip + p.port + p.rest) : url;
+    }
+    if (startLookup) dnsLookup(p.host);
+    return url;
+  }
+  function dnsPrepareUrl(url) {
+    var p = dnsParse(url);
+    if (!p) return Promise.resolve();
+    return dnsLookup(p.host).then(function () {}, function () {});
+  }
+  function dnsWarm() {
+    try {
+      if (dnsMode() === "off") return;
+      var a = JSON.parse(global.localStorage.getItem("authData") || "null");
+      if (!a || a.igc_mode !== "xtream") return;
+      var list = [a.baseUrl].concat(a.dns_list || []);
+      for (var i = 0; i < list.length; i++) { if (list[i]) dnsPrepareUrl(String(list[i])); }
+    } catch (e) {}
+  }
+  function setDnsMode(mode) {
+    try {
+      if (mode && DNS_PROVIDERS[mode]) global.localStorage.setItem("igc_dns", mode);
+      else global.localStorage.removeItem("igc_dns");
+    } catch (e) {}
+    dnsCache = {};
+    dnsWarm();
+  }
+  /* troca o nome pelo IP e mantém o endereço original logo depois (reserva) */
+  function dnsExpandStreamUrls(urls) {
+    if (!Array.isArray(urls) || dnsMode() === "off") return urls;
+    var out = [];
+    for (var i = 0; i < urls.length; i++) {
+      var u = String(urls[i] || "");
+      var r = dnsRewriteSync(u, true);
+      if (r !== u) out.push(r);
+      out.push(u);
+    }
+    return out;
+  }
+
+  function wrapStreamUrlsBase(urls, streamType) {
     if (!Array.isArray(urls)) return urls;
     var cfg = getConfig();
-    if (cfg.ENABLE_STREAM_PROXY === false || !isHttpsPage() || cfg.DIRECT_HTTP_STREAMS === true || /[?&]directstream=1/.test(String((global.location && global.location.search) || ""))) {
+    // Filmes/séries: o servidor Xtream costuma redirecionar o vídeo para um IP http (ou https sem certificado válido).
+    // Em página https isso dá "Erro 4". Por isso VOD passa pelo proxy do painel (que segue o redirecionamento),
+    // mesmo com ENABLE_STREAM_PROXY:false (usado nas TVs, que só precisam do proxy para filmes/séries).
+    var isVod = streamType === "movie" || streamType === "moviehls" || streamType === "series" || streamType === "serieshls";
+    var vodProxy = isVod && cfg.PROXY_VOD === true;
+    if ((cfg.ENABLE_STREAM_PROXY === false && !vodProxy) || !isHttpsPage() || cfg.DIRECT_HTTP_STREAMS === true || /[?&]directstream=1/.test(String((global.location && global.location.search) || ""))) {
       return urls;
     }
     var panelUrl = getPanelUrl();
@@ -311,7 +425,7 @@
     var needsSuffixParam = streamType === "live" || streamType === "moviehls" || streamType === "serieshls";
     // Só passa pelo proxy o que for http:// (mixed content). Servidores https com CORS tocam direto,
     // sem gastar a banda da hospedagem. Para forçar o proxy também em https: WRAP_HTTPS_STREAMS: true no igc-config.js.
-    var wrapHttps = cfg.WRAP_HTTPS_STREAMS === true;
+    var wrapHttps = cfg.WRAP_HTTPS_STREAMS === true || vodProxy;
     var out = [];
     for (var i = 0; i < urls.length; i++) {
       var u = String(urls[i] || "");
@@ -326,6 +440,10 @@
       }
     }
     return out;
+  }
+
+  function wrapStreamUrls(urls, streamType) {
+    return dnsExpandStreamUrls(wrapStreamUrlsBase(urls, streamType));
   }
 
   function viaXtreamProxy(targetUrl) {
@@ -451,6 +569,19 @@
     // Modo direto primeiro (IP do cliente). Em página https com servidor http o navegador pode bloquear (mixed content):
     // nesse caso a chamada falha rápido e cai no proxy do painel.
     if (isPlayerApi && preferDirect() && url.indexOf("http") === 0) {
+      if (dnsMode() !== "off" && dnsParse(url)) {
+        var origUrl = url;
+        return dnsPrepareUrl(origUrl).then(function () {
+          var ipUrl = dnsRewriteSync(origUrl, false);
+          if (ipUrl === origUrl) return fetchXtreamRawNoDns(origUrl, directFetchFn);
+          return directWithTimeout(ipUrl, 7000).then(function (res) {
+            if (res && res.ok) return res;
+            return fetchXtreamRawNoDns(origUrl, directFetchFn);
+          }, function () {
+            return fetchXtreamRawNoDns(origUrl, directFetchFn);
+          });
+        });
+      }
       return directWithTimeout(url, 7000).then(function (res) {
         if (res && res.ok) return res;
         setLastXtreamError("Direto HTTP " + (res && res.status));
@@ -461,6 +592,17 @@
       });
     }
     return fetchXtreamViaFallbacks(url, directFetchFn);
+  }
+
+  function fetchXtreamRawNoDns(url, directFetchFn) {
+    return directWithTimeout(url, 7000).then(function (res) {
+      if (res && res.ok) return res;
+      setLastXtreamError("Direto HTTP " + (res && res.status));
+      return fetchXtreamViaFallbacks(url, directFetchFn);
+    }, function (err) {
+      setLastXtreamError("Direto erro: " + ((err && err.message) || "falha") + " (tentando proxy)");
+      return fetchXtreamViaFallbacks(url, directFetchFn);
+    });
   }
 
   function fetchXtreamViaFallbacks(url, directFetchFn) {
@@ -824,6 +966,9 @@
     });
   }
 
+  /* aquece o DNS escolhido (se houver) */
+  dnsWarm();
+
   /* Xtream cadastrado no painel nunca usa P2P (nem pela chave nas configuracoes do app) */
   global.__IGC_NO_P2P__ = function () {
     try {
@@ -1078,8 +1223,14 @@
             });
           }
         }
-        return evGetModel(authData).then(function (model) {
-          if (model && model.channels && model.channels.length) events = model.channels;
+        return evWithTimeout(evGetModel(authData), 8000, null).then(function (model) {
+          if (model && model.channels && model.channels.length) {
+            // soma: jogos da API (com escudo/placar) + canais de jogos que so existem no IPTV
+            var have = {}, merged = model.channels.slice(), mi;
+            for (mi = 0; mi < merged.length; mi++) have[String(merged[mi].id)] = 1;
+            for (mi = 0; mi < events.length; mi++) { if (!have[String(events[mi].id)]) merged.push(events[mi]); }
+            events = merged;
+          }
           return {
             success: true,
             data: {
@@ -1383,10 +1534,33 @@
     return u;
   }
 
+  var evLiveCache = { key: "", at: 0, promise: null };
+  function evLive(authData) {
+    var key = [authData && authData.baseUrl, authData && authData.username].join("|");
+    var now = new Date().getTime();
+    if (evLiveCache.promise && evLiveCache.key === key && now - evLiveCache.at < 300000) return evLiveCache.promise;
+    evLiveCache.key = key; evLiveCache.at = now;
+    evLiveCache.promise = Promise.all([
+      fetchXtreamAction(authData, "get_live_streams", ""),
+      fetchXtreamAction(authData, "get_live_categories", "")
+    ]).then(function (r) {
+      if (!r[0] || !r[0].length) { evLiveCache.promise = null; }
+      return { live: r[0] || [], cats: r[1] || [] };
+    }).catch(function () { evLiveCache.promise = null; return { live: [], cats: [] }; });
+    return evLiveCache.promise;
+  }
+  function evWithTimeout(promise, ms, fallback) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var t = setTimeout(function () { if (!done) { done = true; resolve(fallback); } }, ms);
+      promise.then(function (v) { if (!done) { done = true; clearTimeout(t); resolve(v); } },
+                   function () { if (!done) { done = true; clearTimeout(t); resolve(fallback); } });
+    });
+  }
+
   function evBuildModel(authData) {
-    return Promise.all([evFetchJogos(), evFetchJf(), loadXtreamCatalog(authData),
-      fetchXtreamAction(authData, "get_live_categories", "")]).then(function (res) {
-      var jogos = Array.isArray(res[0]) ? res[0] : [], jf = res[1] || {}, live = (res[2] && res[2].live) || [], cats = res[3] || [];
+    return Promise.all([evFetchJogos(), evWithTimeout(evFetchJf(), 4000, {}), evLive(authData)]).then(function (res) {
+      var jogos = Array.isArray(res[0]) ? res[0] : [], jf = res[1] || {}, live = (res[2] && res[2].live) || [], cats = (res[2] && res[2].cats) || [];
       var gameCatIds = [], i, k;
       for (i = 0; i < cats.length; i++) { if (evIsGamesCat(cats[i].category_name)) gameCatIds.push(String(cats[i].category_id)); }
       var leagues = {}, leagueIds = {}, events = [], channels = [], seenCh = {}, now = new Date();
@@ -1495,7 +1669,7 @@
       },
       fetchEventsLive: function (opts) {
         if (isXtreamPanel) {
-          return evGetModel(authData).then(function (m) {
+          return evWithTimeout(evGetModel(authData), 20000, { leagues: {}, events: [], channels: [] }).then(function (m) {
             var live = [], i;
             for (i = 0; i < m.events.length; i++) {
               var c = m.events[i].status && m.events[i].status.class;
@@ -1508,7 +1682,7 @@
       },
       fetchEventsAll: function (opts) {
         if (isXtreamPanel) {
-          return evGetModel(authData).then(function (m) {
+          return evWithTimeout(evGetModel(authData), 20000, { leagues: {}, events: [], channels: [] }).then(function (m) {
             return { success: true, data: { leagues: m.leagues, events: m.events } };
           });
         }
@@ -1536,6 +1710,8 @@
     updateUserSettings: updateUserSettings,
     fetchXtream: fetchXtream,
     wrapStreamUrls: wrapStreamUrls,
+    setDns: setDnsMode,
+    getDns: dnsMode,
     pickRetryUrl: pickRetryUrl,
     markDnsGood: markDnsGood,
     getLastXtreamError: function () { return lastXtreamError; },
