@@ -1704,12 +1704,34 @@
       var txt = out.join("\n"); console.log(txt); return txt;
     });
   };
+  // cache persistente do modelo de eventos: abre na hora (mesmo dia, ate 15 min) e atualiza por tras
+  function evModelKey(authData) { return [authData && authData.baseUrl, authData && authData.username].join("|"); }
+  function evDay() { var d = new Date(); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
+  function evLoadModel(key) {
+    try {
+      var o = JSON.parse(global.localStorage.getItem("igc_ev_model") || "null");
+      if (o && o.key === key && o.day === evDay() && new Date().getTime() - o.at < 900000 && o.model && o.model.events && o.model.events.length) return o.model;
+    } catch (e) {}
+    return null;
+  }
+  function evSaveModel(key, m) {
+    try { if (m && m.events && m.events.length) global.localStorage.setItem("igc_ev_model", JSON.stringify({ key: key, day: evDay(), at: new Date().getTime(), model: m })); } catch (e) {}
+  }
   function evGetModel(authData) {
-    var key = [authData && authData.baseUrl, authData && authData.username].join("|");
+    var key = evModelKey(authData);
     var now = new Date().getTime();
     if (evCache.promise && evCache.key === key && now - evCache.at < 60000) return evCache.promise;
+    var build = function () { return evBuildModel(authData).then(function (m) { evSaveModel(key, m); return m; }); };
+    var cached = evLoadModel(key);
     evCache.key = key; evCache.at = now;
-    evCache.promise = evBuildModel(authData).catch(function () {
+    if (cached) {
+      evCache.promise = Promise.resolve(cached);
+      build().then(function (m) {
+        if (m && m.events && m.events.length) { evCache.promise = Promise.resolve(m); evCache.at = new Date().getTime(); }
+      }, function () {});
+      return evCache.promise;
+    }
+    evCache.promise = build().catch(function () {
       evCache.promise = null; return { leagues: {}, events: [], channels: [] };
     });
     return evCache.promise;
