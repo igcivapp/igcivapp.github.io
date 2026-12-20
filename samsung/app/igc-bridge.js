@@ -1721,3 +1721,721 @@
   // Inicializa MAC logo no carregamento para manter identity sincronizado
   getMac();
 })(typeof window !== "undefined" ? window : this);
+
+/* ===== IGC Modo Simplificado (Ao vivo estilo receptor) — ES5 ===== */
+(function (global) {
+  "use strict";
+
+  var LETTERS = ["*", "#", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"];
+  var ROWS = 9;
+
+  function fold(s) {
+    s = String(s || "");
+    try { if (s.normalize) s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) {}
+    return s;
+  }
+
+  /* tira prefixos de país do tipo "[BR] ", "(BR) ", "BR| ", "BR: " e símbolos do começo */
+  function cleanTitle(t) {
+    var o = String(t || "").replace(/^\s+/, "");
+    var c = o
+      .replace(/^[\[\(]\s*[A-Za-z]{2,3}\s*[\]\)]\s*/, "")
+      .replace(/^[A-Za-z]{2,3}\s*\|\s*/, "")
+      .replace(/^[A-Za-z]{2}\s*:\s+/, "")
+      .replace(/^[^A-Za-z0-9\u00c0-\u024f]+/, "");
+    return c || o;
+  }
+
+  function letterOf(key) {
+    var c = key.charAt(0);
+    return (c >= "A" && c <= "Z") ? c : "#";
+  }
+
+  var SUP = { "\u1d34": "H", "\u1d30": "D", "\u1da0": "F", "\u1d41": "U", "\u2074": "4", "\u1d37": "K", "\u02e2": "S" };
+
+  /* reconhece a qualidade pelo nome: FHD, HD, SD, 4K e H265 */
+  function parseQuality(title) {
+    var t = String(title || "");
+    t = t.replace(/[\u1d34\u1d30\u1da0\u1d41\u2074\u1d37\u02e2]/g, function (c) { return SUP[c] || c; });
+    var u = fold(t).toUpperCase();
+    var hevc = /(^|[^A-Z0-9])(H\.?265|HEVC)([^A-Z0-9]|$)/.test(u);
+    var q = "";
+    if (/(^|[^A-Z0-9])(4K|UHD|2160P?)([^A-Z0-9]|$)/.test(u)) q = "4K";
+    else if (/(^|[^A-Z0-9])(FHD|FULL\s?HD|1080[PI]?)([^A-Z0-9]|$)/.test(u)) q = "FHD";
+    else if (/(^|[^A-Z0-9])(HD|720P?)([^A-Z0-9]|$)/.test(u)) q = "HD";
+    else if (/(^|[^A-Z0-9])(SD|576P?|480P?|360P?)([^A-Z0-9]|$)/.test(u)) q = "SD";
+    var rank = q === "FHD" ? 0 : (q === "HD" || q === "" ? 1 : (q === "4K" ? 2 : 3));
+    if (hevc) rank += 10;
+    var label = (q || "Padr\u00e3o") + (hevc ? " H265" : "");
+    var base = t.replace(/(^|[^A-Za-z0-9])(4K|UHD|2160P?|FHD|FULL\s?HD|1080[PI]?|HD|720P?|SD|576P?|480P?|360P?|H\.?265|HEVC|H\.?264|50FPS|60FPS)(?=[^A-Za-z0-9]|$)/gi, "$1");
+    base = base.replace(/[\[\(]\s*[\]\)]/g, " ").replace(/\s{2,}/g, " ").replace(/[\s\-|:\u00b7\u2022]+$/g, "").replace(/^[\s\-|:\u00b7\u2022]+/g, "");
+    return { q: q || "Padr\u00e3o", label: label, rank: rank, base: base };
+  }
+
+  /* agrupa as versoes (FHD/HD/SD/4K) do mesmo canal numa linha so */
+  function prepare(list) {
+    var groups = {}, order = [];
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (!c || c.id === undefined || c.id === null) continue;
+      var shown = cleanTitle(c.title);
+      var pq = parseQuality(shown);
+      var base = pq.base || shown;
+      var key = fold(base).toUpperCase().replace(/\s+/g, " ");
+      var g = groups[key];
+      if (!g) {
+        g = groups[key] = { id: c.id, title: base, image: c.image || "", key: key, letter: letterOf(key), variants: [], idx: i };
+        order.push(g);
+      }
+      if (!g.image && c.image) g.image = c.image;
+      g.variants.push({ id: c.id, label: pq.label, q: pq.q, rank: pq.rank, n: i, title: shown });
+    }
+    for (var k = 0; k < order.length; k++) {
+      var gg = order[k];
+      gg.variants.sort(function (x, y) { return (x.rank - y.rank) || (x.n - y.n); });
+      var seen = {};
+      for (var v = 0; v < gg.variants.length; v++) {
+        var lb = gg.variants[v].label;
+        seen[lb] = (seen[lb] || 0) + 1;
+        if (seen[lb] > 1) gg.variants[v].label = lb + " (" + seen[lb] + ")";
+      }
+      gg.id = gg.variants[0].id;
+    }
+    order.sort(function (a, b) { return a.key < b.key ? -1 : (a.key > b.key ? 1 : 0); });
+    for (var j = 0; j < order.length; j++) order[j].pos = j + 1;
+    return order;
+  }
+
+  function prefQuality() {
+    try { return global.localStorage.getItem("igc_simple_q") || "FHD"; } catch (e) { return "FHD"; }
+  }
+
+  function pickVariant(g) {
+    var want = prefQuality();
+    for (var i = 0; i < g.variants.length; i++) if (g.variants[i].label === want) return g.variants[i];
+    return g.variants[0];
+  }
+
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+  function qparam(name) {
+    var src = String(global.location.search || "") + "&" + String((global.location.hash || "").split("?")[1] || "");
+    var m = new RegExp("[?&]" + name + "=([^&]*)").exec(src);
+    return m ? decodeURIComponent(m[1]) : "";
+  }
+
+  var CSS = [
+    ".igcs-root{position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483000;background:#000;color:#fff;font-family:inherit;overflow:hidden;--u:min(1vh,.56vw)}",
+    ".igcs-video{z-index:1;position:absolute;left:0;top:0;right:0;bottom:0;background:#000}",
+    ".igcs-video .live-video-player{position:absolute;left:0;top:0;width:100%;height:100%}",
+    ".igcs-video video{width:100%;height:100%;object-fit:contain}",
+    ".igcs-msg{z-index:50;position:absolute;left:0;right:0;top:40%;text-align:center;font-size:calc(var(--u)*3.4);text-shadow:0 2px 8px #000;padding:0 6vw}",
+    ".igcs-msg small{display:block;margin-top:calc(var(--u)*1.6);font-size:calc(var(--u)*2.4);opacity:.85}",
+    ".igcs-banner{z-index:50;position:absolute;left:3vw;right:3vw;bottom:4vh;border-radius:calc(var(--u)*1.6);background:linear-gradient(180deg,rgba(12,12,16,.88),rgba(0,0,0,.94));border:2px solid rgba(255,255,255,.12);padding:calc(var(--u)*2) calc(var(--u)*3);display:flex;align-items:center;gap:calc(var(--u)*3)}",
+    ".igcs-logo{flex:0 0 auto;width:calc(var(--u)*11);height:calc(var(--u)*11);border-radius:calc(var(--u)*1.2);background:#1b1b22;display:flex;align-items:center;justify-content:center;overflow:hidden}",
+    ".igcs-logo img{max-width:100%;max-height:100%;object-fit:contain}",
+    ".igcs-logo span{font-size:calc(var(--u)*5);font-weight:700;color:#b8101c}",
+    ".igcs-bmain{flex:1 1 auto;min-width:0}",
+    ".igcs-bnum{font-size:calc(var(--u)*2.4);color:#ff6b75;font-weight:700;letter-spacing:.05em}",
+    ".igcs-bname{font-size:calc(var(--u)*4.6);font-weight:700;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+    ".igcs-bepg{font-size:calc(var(--u)*2.4);opacity:.9;margin-top:calc(var(--u)*.6);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+    ".igcs-bhint{font-size:calc(var(--u)*2.1);opacity:.7;margin-top:calc(var(--u)*1)}",
+    ".igcs-bside{flex:0 0 auto;text-align:right}",
+    ".igcs-clock{font-size:calc(var(--u)*4);font-weight:700}",
+    ".igcs-star{font-size:calc(var(--u)*3.4);color:#ffc233;margin-top:calc(var(--u)*.6)}",
+    ".igcs-num{z-index:50;position:absolute;right:4vw;top:5vh;background:rgba(0,0,0,.8);border:2px solid #b8101c;border-radius:calc(var(--u)*1.4);padding:calc(var(--u)*1.4) calc(var(--u)*3);font-size:calc(var(--u)*9);font-weight:700;letter-spacing:.1em}",
+    ".igcs-toast{z-index:50;position:absolute;right:3vw;top:6vh;background:rgba(0,0,0,.88);border:2px solid #b8101c;border-radius:calc(var(--u)*1.4);padding:calc(var(--u)*1.2) calc(var(--u)*3);font-size:calc(var(--u)*3);white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}",
+    ".igcs-panel{z-index:50;position:absolute;left:0;top:0;bottom:0;width:46vw;min-width:min(100vw,340px);background:linear-gradient(90deg,rgba(8,8,12,.97) 80%,rgba(8,8,12,.0));padding:3vh 2vw 14vh 2.2vw;display:flex;flex-direction:column}",
+    ".igcs-tabs{display:flex;gap:calc(var(--u)*1.4);margin-bottom:calc(var(--u)*1.6)}",
+    ".igcs-tab{flex:1 1 0;text-align:center;padding:calc(var(--u)*1.4) calc(var(--u)*1);border-radius:calc(var(--u)*1.2);background:#1b1b22;font-size:calc(var(--u)*2.9);font-weight:700;border:3px solid transparent;opacity:.8;cursor:pointer}",
+    ".igcs-tab.on{background:#93010b;opacity:1}",
+    ".igcs-tab.foc{border-color:#fff;opacity:1}",
+    ".igcs-list{flex:none;height:calc(var(--u)*7.4*" + ROWS + ");position:relative;overflow:hidden}",
+    ".igcs-row{display:flex;align-items:center;gap:calc(var(--u)*1.6);height:calc(var(--u)*7.4);padding:0 calc(var(--u)*1.6);border-radius:calc(var(--u)*1.2);border:3px solid transparent;box-sizing:border-box;cursor:pointer}",
+    ".igcs-row.sel{background:#93010b;border-color:#fff}",
+    ".igcs-row.sel.dim{border-color:transparent;background:#5e0007}",
+    ".igcs-rnum{flex:0 0 auto;width:calc(var(--u)*6.2);text-align:right;font-size:calc(var(--u)*2.4);opacity:.75}",
+    ".igcs-rlogo{flex:0 0 auto;width:calc(var(--u)*6);height:calc(var(--u)*5);display:flex;align-items:center;justify-content:center}",
+    ".igcs-rlogo img{max-width:100%;max-height:100%;object-fit:contain}",
+    ".igcs-rname{flex:1 1 auto;min-width:0;font-size:calc(var(--u)*3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+    ".igcs-rplay{flex:0 0 auto;color:#7dff9a;font-size:calc(var(--u)*2.4)}",
+    ".igcs-rfav{flex:0 0 auto;width:calc(var(--u)*4.4);text-align:center;font-size:calc(var(--u)*3.4);color:#ffc233;cursor:pointer}",
+    ".igcs-rfav.off{color:rgba(255,255,255,.28)}",
+    ".igcs-empty{padding:calc(var(--u)*4) calc(var(--u)*2);font-size:calc(var(--u)*3);opacity:.85;text-align:center}",
+    ".igcs-foot{margin-top:calc(var(--u)*1.2);font-size:calc(var(--u)*2.1);opacity:.75;display:flex;justify-content:space-between;gap:calc(var(--u)*2)}",
+    ".igcs-letters{z-index:50;position:absolute;left:0;right:0;bottom:0;padding:calc(var(--u)*1.6) 1.5vw calc(var(--u)*2.2);background:linear-gradient(0deg,rgba(0,0,0,.96) 70%,rgba(0,0,0,0));display:flex;justify-content:center;gap:calc(var(--u)*.6);flex-wrap:nowrap}",
+    ".igcs-let{flex:0 1 auto;min-width:calc(var(--u)*4.4);text-align:center;padding:calc(var(--u)*1.2) calc(var(--u)*.8);border-radius:calc(var(--u)*1);background:#1b1b22;font-size:calc(var(--u)*2.9);font-weight:700;border:3px solid transparent;cursor:pointer}",
+    ".igcs-let.wide{padding:calc(var(--u)*1.2) calc(var(--u)*1.8)}",
+    ".igcs-let.none{opacity:.28}",
+    ".igcs-let.on{background:#93010b}",
+    ".igcs-let.foc{border-color:#fff}",
+    ".igcs-tbtn{z-index:50;position:absolute;background:rgba(0,0,0,.72);border:2px solid rgba(255,255,255,.35);color:#fff;border-radius:calc(var(--u)*1.4);font-size:calc(var(--u)*2.8);padding:calc(var(--u)*1.2) calc(var(--u)*2.2);cursor:pointer;user-select:none}",
+    ".igcs-tback{right:2vw;top:2vh}",
+    ".igcs-tup{right:2vw;top:34vh}",
+    ".igcs-tdn{right:2vw;top:48vh}",
+    ".igcs-tlist{right:2vw;top:62vh}",
+    ".igcs-tq{right:2vw;top:20vh}",
+    ".igcs-bq{margin-top:calc(var(--u)*.8);display:flex;flex-wrap:wrap;align-items:center;gap:calc(var(--u)*1)}",
+    ".igcs-chip{background:#1b1b22;border:2px solid rgba(255,255,255,.2);border-radius:calc(var(--u)*1);padding:calc(var(--u)*.3) calc(var(--u)*1.4);font-size:calc(var(--u)*2.3);font-weight:700;opacity:.8}",
+    ".igcs-chip.on{background:#93010b;border-color:#fff;opacity:1}",
+    ".igcs-qh{font-size:calc(var(--u)*2);opacity:.6;margin-left:calc(var(--u)*1)}",
+    ".igcs-rq{flex:0 0 auto;font-size:calc(var(--u)*2.1);opacity:.7;white-space:nowrap}"
+  ].join("\n");
+
+  function injectCss() {
+    try {
+      if (global.document.getElementById("igcs-style")) return;
+      var st = global.document.createElement("style");
+      st.id = "igcs-style";
+      st.appendChild(global.document.createTextNode(CSS));
+      global.document.head.appendChild(st);
+    } catch (e) {}
+  }
+
+  /* registrado cedo (antes do app) para ter prioridade sobre as teclas globais do app */
+  try {
+    global.addEventListener("keydown", function (e) {
+      var fn = global.__IGC_KEYHOOK__;
+      if (fn) fn(e);
+    }, true);
+  } catch (e0) {}
+
+  /* ao abrir o app (launcher): no Modo Simplificado entra direto no Ao vivo (ultimo canal) */
+  global.__igcStartRoute = function () {
+    try { if (global.localStorage.getItem("igc_ui") === "simple") return "/live"; } catch (e) {}
+    return "/home";
+  };
+
+  global.__IGC_SIMPLE__ = function (env) {
+    var R = env.R;
+    var h = R.createElement;
+    injectCss();
+
+    return function IgcSimpleLive() {
+      var appCtx = R.useContext(env.appCtx) || {};
+      var auth = (R.useContext(env.authCtx) || {}).authData;
+      var favApi = env.favHook();
+      var navigate = env.nav ? env.nav() : null;
+      var canTap = !!(appCtx.enableClick || ("ontouchstart" in global) || (global.navigator && global.navigator.maxTouchPoints > 0));
+
+      var ps = (auth && auth.user_settings && auth.user_settings.player) || {};
+      var ptype = String(ps.type || "").toLowerCase();
+      var ext = (ptype === "ts" || ptype === "m3u8") ? ptype : "m3u8";
+      var feed = ext === "ts" ? "live" : "live_ori";
+      var p2p = typeof ps.p2p === "boolean" ? ps.p2p : true;
+
+      var s1 = R.useState([]), all = s1[0], setAll = s1[1];
+      var s2 = R.useState("loading"), status = s2[0], setStatus = s2[1];
+      var s3 = R.useState([]), favItems = s3[0], setFavItems = s3[1];
+      var s4 = R.useState(null), curId = s4[0], setCurId = s4[1];
+      var s5 = R.useState(function () { try { return global.localStorage.getItem("igc_simple_zap") === "fav" ? "fav" : "all"; } catch (e) { return "all"; } }), zapTab0 = s5[0], setZapTab0 = s5[1];
+      function setZapTab(v) { try { global.localStorage.setItem("igc_simple_zap", v); } catch (e) {} setZapTab0(v); }
+      var s6 = R.useState(false), panel = s6[0], setPanel = s6[1];
+      var s7 = R.useState("list"), zone = s7[0], setZone = s7[1];
+      var s8 = R.useState("all"), tab = s8[0], setTab = s8[1];
+      var s9 = R.useState("*"), letter = s9[0], setLetter = s9[1];
+      var s10 = R.useState(0), sel = s10[0], setSel = s10[1];
+      var s11 = R.useState(false), banner = s11[0], setBanner = s11[1];
+      var s12 = R.useState(""), numBuf = s12[0], setNumBuf = s12[1];
+      var s13 = R.useState(""), toast = s13[0], setToast = s13[1];
+      var s14 = R.useState(null), epg = s14[0], setEpg = s14[1];
+      var s15 = R.useState(0), nonce = s15[0], setNonce = s15[1];
+      var s16 = R.useState(0), reloadKey = s16[0], setReloadKey = s16[1];
+
+      var timers = R.useRef({});
+      var ref = R.useRef({});
+
+      /* favoritos como lista de canais (na ordem salva) */
+      var byId = R.useMemo(function () {
+        var m = {};
+        for (var i = 0; i < all.length; i++) {
+          for (var v = 0; v < all[i].variants.length; v++) m[String(all[i].variants[v].id)] = all[i];
+        }
+        return m;
+      }, [all]);
+
+      var favList = R.useMemo(function () {
+        var out = [], seen = {};
+        for (var i = 0; i < favItems.length; i++) {
+          var c = byId[String(favItems[i].id)];
+          if (c && !seen[c.key]) { seen[c.key] = true; out.push(c); }
+        }
+        return out;
+      }, [favItems, byId]);
+
+      var favSet = R.useMemo(function () {
+        var m = {};
+        for (var i = 0; i < favItems.length; i++) {
+          var c = byId[String(favItems[i].id)];
+          if (c) m[c.key] = true;
+        }
+        return m;
+      }, [favItems, byId]);
+
+      var counts = R.useMemo(function () {
+        var m = { "*": all.length };
+        for (var i = 0; i < all.length; i++) m[all[i].letter] = (m[all[i].letter] || 0) + 1;
+        return m;
+      }, [all]);
+
+      var viewList = R.useMemo(function () {
+        if (tab === "fav") return favList;
+        if (letter === "*") return all;
+        var out = [];
+        for (var i = 0; i < all.length; i++) if (all[i].letter === letter) out.push(all[i]);
+        return out;
+      }, [tab, letter, all, favList]);
+
+      var cur = curId !== null && byId[String(curId)] ? byId[String(curId)] : null;
+      var zapTab = (zapTab0 === "fav" && favList.length && cur && favSet[cur.key]) ? "fav" : "all";
+      var zapList = zapTab === "fav" ? favList : all;
+      var curVar = null;
+      if (cur) for (var cv = 0; cv < cur.variants.length; cv++) if (String(cur.variants[cv].id) === String(curId)) { curVar = cur.variants[cv]; break; }
+      var triedRef = R.useRef({ key: "", ids: {} });
+
+      /* o último estado, sempre disponível para o teclado */
+      ref.current = {
+        navigate: navigate, favItems: favItems, byId: byId, curVar: curVar, all: all, status: status, cur: cur, curId: curId, zapList: zapList, zapTab: zapTab, panel: panel, zone: zone, tab: tab,
+        letter: letter, sel: sel, viewList: viewList, favList: favList, favSet: favSet, counts: counts, numBuf: numBuf, banner: banner
+      };
+
+      function later(name, fn, ms) {
+        try { clearTimeout(timers.current[name]); } catch (e) {}
+        timers.current[name] = setTimeout(fn, ms);
+      }
+
+      function showBanner() {
+        setBanner(true);
+        later("banner", function () { setBanner(false); }, 6000);
+      }
+
+      function say(msg) {
+        setToast(msg);
+        later("toast", function () { setToast(""); }, 2200);
+      }
+
+      function loadFavs() {
+        try {
+          favApi.listFavoriteLive().then(function (arr) {
+            setFavItems(Array.isArray(arr) ? arr : []);
+          }).catch(function () {});
+        } catch (e) {}
+      }
+
+      function loadChannels() {
+        setStatus("loading");
+        var p;
+        try { p = env.fetchLive(feed, null); } catch (e) { p = Promise.reject(e); }
+        p.then(function (arr) {
+          var list = [];
+          var raw = Array.isArray(arr) ? arr : [];
+          for (var i = 0; i < raw.length; i++) {
+            var m = env.mapCh(raw[i]);
+            if (m) list.push(m);
+          }
+          var prepared = prepare(list);
+          setAll(prepared);
+          setStatus(prepared.length ? "ready" : "empty");
+        }).catch(function () { setStatus("error"); });
+      }
+
+      R.useEffect(function () {
+        loadChannels();
+        loadFavs();
+        if (p2p && ext !== "ts" && env.p2pPre) { try { env.p2pPre(); } catch (e) {} }
+        return function () {
+          var t = timers.current;
+          for (var k in t) { try { clearTimeout(t[k]); } catch (e) {} }
+        };
+      }, [reloadKey]);
+
+      /* canal inicial: ?stream_id=, último assistido, ou o primeiro */
+      R.useEffect(function () {
+        if (status !== "ready" || curId !== null || !all.length) return;
+        var want = qparam("stream_id");
+        var last = "";
+        try { last = global.localStorage.getItem("igc_simple_last") || ""; } catch (e) {}
+        var vid;
+        if (want && byId[String(want)]) vid = want;
+        else if (last && byId[String(last)]) vid = pickVariant(byId[String(last)]).id;
+        else vid = pickVariant(all[0]).id;
+        var g0 = byId[String(vid)];
+        triedRef.current = { key: g0.key, ids: {} };
+        triedRef.current.ids[vid] = 1;
+        setCurId(vid);
+        showBanner();
+      }, [status, all]);
+
+      /* ao trocar de canal: guarda, mostra o banner e busca a programação */
+      R.useEffect(function () {
+        if (curId === null) return;
+        try { global.localStorage.setItem("igc_simple_last", String(curId)); } catch (e) {}
+        setEpg(null);
+        if (!env.epgFetch) return;
+        var alive = true;
+        try {
+          env.epgFetch(curId).then(function (res) {
+            if (!alive || !res) return;
+            var rows = [];
+            var src = Array.isArray(res.epg_listings) ? res.epg_listings : [];
+            for (var i = 0; i < src.length; i++) { var m = env.epgMap(src[i]); if (m) rows.push(m); }
+            rows.sort(function (a, b) { return new Date(a.start) - new Date(b.start); });
+            var now = new Date().getTime(), idx = -1, i2;
+            for (i2 = 0; i2 < rows.length; i2++) { if (rows[i2].now_playing === 1) { idx = i2; break; } }
+            if (idx < 0) for (i2 = 0; i2 < rows.length; i2++) { if (now < new Date(rows[i2].end).getTime()) { idx = i2; break; } }
+            if (idx < 0) return;
+            setEpg({ now: rows[idx].title, next: rows[idx + 1] ? rows[idx + 1].title : "" });
+          }).catch(function () {});
+        } catch (e) {}
+        return function () { alive = false; };
+      }, [curId]);
+
+      function exitToHome() {
+        try {
+          var nv = ref.current.navigate;
+          if (nv) { nv("/home"); return; }
+        } catch (e) {}
+        try { global.location.hash = "#/home"; } catch (e2) {}
+      }
+
+      function playChannel(c, fromTab) {
+        if (!c) return;
+        var v = pickVariant(c);
+        triedRef.current = { key: c.key, ids: {} };
+        triedRef.current.ids[v.id] = 1;
+        setCurId(v.id);
+        setNonce(function (n) { return n + 1; });
+        if (fromTab) setZapTab(fromTab);
+        setPanel(false);
+        showBanner();
+      }
+
+      function zap(delta) {
+        var s = ref.current, list = s.zapList;
+        if (!list.length) return;
+        var idx = -1;
+        for (var i = 0; i < list.length; i++) if (s.cur && list[i].key === s.cur.key) { idx = i; break; }
+        var next = idx < 0 ? 0 : (idx + delta + list.length) % list.length;
+        playChannel(list[next]);
+      }
+
+      function toggleFav(c) {
+        if (!c) return;
+        var st = ref.current, isFav = !!st.favSet[c.key];
+        var p;
+        try {
+          if (isFav) {
+            var calls = [];
+            for (var i = 0; i < st.favItems.length; i++) {
+              var g = st.byId[String(st.favItems[i].id)];
+              if (g && g.key === c.key) calls.push(favApi.removeFavoriteLive(st.favItems[i].id));
+            }
+            p = Promise.all(calls);
+          } else {
+            p = favApi.addFavoriteLive({ id: c.id, title: c.title, image: c.image });
+          }
+        } catch (e) { return; }
+        p.then(function () {
+          say(isFav ? "Removido dos favoritos" : "\u2605 Adicionado aos favoritos");
+          loadFavs();
+        }).catch(function () { say("N\u00e3o foi poss\u00edvel salvar o favorito"); });
+      }
+
+      /* troca a qualidade do canal atual (FHD, HD, SD, 4K) */
+      function cycleQuality() {
+        var st = ref.current, g = st.cur;
+        if (!g) return;
+        if (g.variants.length < 2) { say("Este canal s\u00f3 tem uma qualidade"); showBanner(); return; }
+        var idx = 0;
+        for (var i = 0; i < g.variants.length; i++) if (String(g.variants[i].id) === String(st.curId)) { idx = i; break; }
+        var nv = g.variants[(idx + 1) % g.variants.length];
+        try { global.localStorage.setItem("igc_simple_q", nv.label.replace(/ \(\d+\)$/, "")); } catch (e) {}
+        triedRef.current = { key: g.key, ids: {} };
+        triedRef.current.ids[nv.id] = 1;
+        setCurId(nv.id);
+        setNonce(function (n) { return n + 1; });
+        say("Qualidade: " + nv.label);
+        showBanner();
+      }
+
+      /* se a qualidade nao abre, tenta a proxima sozinho */
+      function tryFallback() {
+        var st = ref.current, g = st.cur;
+        if (!g) return;
+        var t = triedRef.current;
+        if (!t || t.key !== g.key) { t = triedRef.current = { key: g.key, ids: {} }; t.ids[st.curId] = 1; }
+        for (var i = 0; i < g.variants.length; i++) {
+          var v = g.variants[i];
+          if (!t.ids[v.id]) {
+            t.ids[v.id] = 1;
+            say(((st.curVar && st.curVar.label) || "Canal") + " fora do ar. Tentando " + v.label + "...");
+            setCurId(v.id);
+            setNonce(function (n) { return n + 1; });
+            showBanner();
+            return;
+          }
+        }
+      }
+
+      R.useEffect(function () {
+        if (curId === null) return;
+        var started = new Date().getTime(), alive = true, iv = null, errSince = 0;
+        iv = setInterval(function () {
+          if (!alive) return;
+          var root = global.document.querySelector(".igcs-video");
+          if (!root) return;
+          var vd = root.querySelector("video");
+          var mc = root.querySelector(".message-container");
+          var txt = mc ? String(mc.textContent || "") : "";
+          if (vd && vd.readyState >= 2 && vd.currentTime > 0) { clearInterval(iv); return; }
+          var nowT = new Date().getTime();
+          if (/offline|falha|erro/i.test(txt)) { if (!errSince) errSince = nowT; } else { errSince = 0; }
+          var stuck = errSince && (nowT - errSince > 8000);   /* erro que dura 8s, nao um solavanco */
+          var slow = nowT - started > 25000;
+          if (stuck || slow) { clearInterval(iv); tryFallback(); }
+        }, 1500);
+        return function () { alive = false; if (iv) clearInterval(iv); };
+      }, [curId, nonce]);
+
+      function openPanel(which) {
+        var s = ref.current;
+        var t = which || s.zapTab;
+        if (t === "fav" && !s.favList.length) { say("Voc\u00ea ainda n\u00e3o tem favoritos. Abra a lista e use \u25ba (ou o bot\u00e3o amarelo) para favoritar."); t = "all"; }
+        var list = t === "fav" ? s.favList : s.all;
+        var at = 0;
+        for (var i = 0; i < list.length; i++) if (s.cur && list[i].key === s.cur.key) { at = i; break; }
+        setTab(t);
+        setLetter("*");
+        setSel(at);
+        setZone("list");
+        setPanel(true);
+        setBanner(false);
+      }
+
+      function jumpToNumber(n) {
+        var s = ref.current;
+        var c = s.all[n - 1];
+        if (!c) { say("Canal " + n + " n\u00e3o existe"); return; }
+        playChannel(c, "all");
+      }
+
+      function moveLetter(dir) {
+        var s = ref.current, i = LETTERS.indexOf(s.letter), n = LETTERS.length, k;
+        for (k = 1; k <= n; k++) {
+          var j = (i + dir * k + n * 2) % n;
+          if (s.counts[LETTERS[j]] > 0) { setLetter(LETTERS[j]); setSel(0); return; }
+        }
+      }
+
+      function chooseTab(t) {
+        var s = ref.current;
+        if (t === "fav" && !s.favList.length) { say("Voc\u00ea ainda n\u00e3o tem favoritos"); return; }
+        setTab(t);
+        setLetter("*");
+        var list = t === "fav" ? s.favList : s.all, at = 0;
+        for (var i = 0; i < list.length; i++) if (s.cur && list[i].key === s.cur.key) { at = i; break; }
+        setSel(at);
+      }
+
+      /* ---- teclado (receptor/controle remoto) ---- */
+      R.useEffect(function () {
+        function onKey(e) {
+          var k = e.keyCode || e.which || 0, key = String(e.key || "");
+          var s = ref.current, handled = true;
+          var isBack = k === 27 || k === 10009 || k === 461 || k === 8 || key === "GoBack" || key === "XF86Back" || key === "BrowserBack";
+          var digit = (k >= 48 && k <= 57) ? k - 48 : ((k >= 96 && k <= 105) ? k - 96 : -1);
+
+          if (digit >= 0) {
+            var nb = (s.numBuf + digit).slice(0, 4);
+            setNumBuf(nb);
+            later("num", function () { var v = parseInt(ref.current.numBuf, 10); setNumBuf(""); if (v) jumpToNumber(v); }, 1800);
+          } else if (isBack) {
+            if (s.numBuf) { setNumBuf(s.numBuf.slice(0, -1)); }
+            else if (s.panel) setPanel(false);
+            else exitToHome();
+          } else if (k === 427 || key === "ChannelUp" || (k === 33 && !s.panel)) {
+            zap(+1);
+          } else if (k === 428 || key === "ChannelDown" || (k === 34 && !s.panel)) {
+            zap(-1);
+          } else if (k === 403) { openPanel("fav"); }
+          else if (k === 406) { cycleQuality(); }
+          else if (k === 404) { if (!s.panel) openPanel("all"); setTab("all"); setZone("letters"); }
+          else if (k === 405) { toggleFav(s.panel ? s.viewList[s.sel] : s.cur); }
+          else if (k === 457 || k === 458 || key === "Info") { showBanner(); }
+          else if (!s.panel) {
+            if (s.status === "error" && k === 13) { setReloadKey(function (v) { return v + 1; }); }
+            else if (k === 38) zap(+1);
+            else if (k === 40) zap(-1);
+            else if (k === 13) openPanel();
+            else if (k === 37) openPanel("fav");
+            else if (k === 39) openPanel("all");
+            else handled = false;
+          } else {
+            var n = s.viewList.length;
+            if (s.zone === "list") {
+              if (k === 38) { if (s.sel > 0) setSel(s.sel - 1); else setZone("tabs"); }
+              else if (k === 40) { if (s.sel < n - 1) setSel(s.sel + 1); else if (s.tab === "all") setZone("letters"); }
+              else if (k === 33) setSel(clamp(s.sel - ROWS, 0, Math.max(0, n - 1)));
+              else if (k === 34) setSel(clamp(s.sel + ROWS, 0, Math.max(0, n - 1)));
+              else if (k === 13) playChannel(s.viewList[s.sel], s.tab);
+              else if (k === 39) toggleFav(s.viewList[s.sel]);
+              else if (k === 37) { if (s.tab === "all") setZone("letters"); else setZone("tabs"); }
+              else handled = false;
+            } else if (s.zone === "tabs") {
+              if (k === 37) chooseTab("all");
+              else if (k === 39) chooseTab("fav");
+              else if (k === 40 || k === 13) setZone("list");
+              else if (k === 38) { handled = true; }
+              else handled = false;
+            } else {
+              if (k === 37) moveLetter(-1);
+              else if (k === 39) moveLetter(+1);
+              else if (k === 38 || k === 13) setZone("list");
+              else if (k === 40) { handled = true; }
+              else handled = false;
+            }
+          }
+
+          if (handled) {
+            try { e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation(); } catch (x) {}
+          }
+        }
+        global.__IGC_KEYHOOK__ = onKey;
+        return function () { if (global.__IGC_KEYHOOK__ === onKey) global.__IGC_KEYHOOK__ = null; };
+      }, []);
+
+      /* ---- vídeo ---- */
+      var urls = R.useMemo(function () {
+        if (curId === null) return [];
+        try { return env.buildUrls({ streamId: curId, extension: "ts", type: "live" }); } catch (e) { return []; }
+      }, [curId]);
+
+      var p2pOptions = R.useMemo(function () {
+        return {
+          trackers: appCtx.DEFAULT_WSS_TRACKERS,
+          turnServers: appCtx.DEFAULT_STUN_SERVERS,
+          swarmId: curId !== null ? "live-streamfire-spark:" + curId : undefined
+        };
+      }, [curId]);
+
+      var video = (curId !== null && cur) ? h(env.VA, {
+        key: "v" + curId + "-" + nonce,
+        urls: urls,
+        extension: ext,
+        enableP2P: p2p,
+        p2pOptions: p2pOptions,
+        enableClick: false,
+        isFullScreen: false,
+        selectedChannel: cur,
+        epgItems: []
+      }) : null;
+
+      /* ---- tela ---- */
+      var kids = [];
+      kids.push(h("div", { key: "vid", className: "igcs-video", onClick: function () { if (ref.current.panel) setPanel(false); else if (canTap) openPanel(); else showBanner(); } }, video));
+
+      if (status === "loading") kids.push(h("div", { key: "m", className: "igcs-msg" }, "Carregando canais..."));
+      else if (status === "error") kids.push(h("div", { key: "m", className: "igcs-msg" }, "N\u00e3o foi poss\u00edvel carregar os canais.", h("small", null, "Verifique a internet e aperte OK para tentar de novo.")));
+      else if (status === "empty") kids.push(h("div", { key: "m", className: "igcs-msg" }, "Nenhum canal dispon\u00edvel."));
+
+      if (banner && !panel && cur) {
+        var now = new Date();
+        var line = epg ? ("Agora: " + epg.now + (epg.next ? "   \u2022   Depois: " + epg.next : "")) : "";
+        kids.push(h("div", { key: "b", className: "igcs-banner" },
+          h("div", { className: "igcs-logo" }, cur.image ? h("img", { src: cur.image, alt: "", onError: function (e) { try { e.target.style.display = "none"; } catch (x) {} } }) : h("span", null, cur.title.charAt(0))),
+          h("div", { className: "igcs-bmain" },
+            h("div", { className: "igcs-bnum" }, "CANAL " + cur.pos + (zapTab === "fav" ? "  \u2022  FAVORITOS" : "")),
+            h("div", { className: "igcs-bname" }, cur.title),
+            line ? h("div", { className: "igcs-bepg" }, line) : null,
+            cur.variants.length > 1 ? h("div", { className: "igcs-bq" }, (function () {
+              var chips = [];
+              for (var qi = 0; qi < cur.variants.length; qi++) {
+                chips.push(h("span", { key: "q" + qi, className: "igcs-chip" + (String(cur.variants[qi].id) === String(curId) ? " on" : "") }, cur.variants[qi].label));
+              }
+              chips.push(h("span", { key: "qh", className: "igcs-qh" }, "Azul: trocar qualidade"));
+              return chips;
+            })()) : null,
+            h("div", { className: "igcs-bhint" }, "\u25b2 pr\u00f3ximo   \u25bc anterior   OK lista   \u25c4 favoritos   \u25ba todos   0-9 n\u00famero do canal")
+          ),
+          h("div", { className: "igcs-bside" },
+            h("div", { className: "igcs-clock" }, pad2(now.getHours()) + ":" + pad2(now.getMinutes())),
+            favSet[cur.key] ? h("div", { className: "igcs-star" }, "\u2605 favorito") : null
+          )
+        ));
+      }
+
+      if (numBuf) kids.push(h("div", { key: "n", className: "igcs-num" }, numBuf));
+      if (toast) kids.push(h("div", { key: "t", className: "igcs-toast" }, toast));
+
+      if (panel) {
+        var n = viewList.length;
+        var start = clamp(sel - 4, 0, Math.max(0, n - ROWS));
+        var rows = [];
+        for (var i = start; i < Math.min(n, start + ROWS); i++) {
+          (function (c, idx) {
+            var on = idx === sel;
+            rows.push(h("div", {
+              key: "r" + c.id,
+              className: "igcs-row" + (on ? " sel" : "") + (on && zone !== "list" ? " dim" : ""),
+              onClick: function () { setSel(idx); playChannel(c, ref.current.tab); }
+            },
+              h("div", { className: "igcs-rnum" }, String(c.pos)),
+              h("div", { className: "igcs-rlogo" }, c.image ? h("img", { src: c.image, alt: "", onError: function (e) { try { e.target.style.display = "none"; } catch (x) {} } }) : null),
+              h("div", { className: "igcs-rname" }, c.title),
+              c.variants.length > 1 ? h("div", { className: "igcs-rq" }, (function () { var o = []; for (var z = 0; z < c.variants.length && z < 3; z++) o.push(c.variants[z].label.replace(" H265", "\u00b9")); return o.join(" \u00b7 "); })()) : null,
+              (cur && c.key === cur.key) ? h("div", { className: "igcs-rplay" }, "\u25b6") : null,
+              h("div", {
+                className: "igcs-rfav" + (favSet[c.key] ? "" : " off"),
+                onClick: function (e) { try { e.stopPropagation(); } catch (x) {} toggleFav(c); }
+              }, "\u2605")
+            ));
+          })(viewList[i], i);
+        }
+
+        var listBody = rows.length ? rows : [h("div", { key: "e", className: "igcs-empty" }, tab === "fav" ? "Nenhum favorito ainda." : "Nenhum canal com essa letra.")];
+
+        kids.push(h("div", { key: "p", className: "igcs-panel" },
+          h("div", { className: "igcs-tabs" },
+            h("div", { className: "igcs-tab" + (tab === "all" ? " on" : "") + (zone === "tabs" && tab === "all" ? " foc" : ""), onClick: function () { chooseTab("all"); } }, "Todos os canais (" + all.length + ")"),
+            h("div", { className: "igcs-tab" + (tab === "fav" ? " on" : "") + (zone === "tabs" && tab === "fav" ? " foc" : ""), onClick: function () { chooseTab("fav"); } }, "\u2605 Favoritos (" + favList.length + ")")
+          ),
+          h("div", { className: "igcs-list" }, listBody),
+          h("div", { className: "igcs-foot" },
+            h("span", null, "OK assistir   \u25ba favoritar   Voltar fechar"),
+            h("span", null, n ? ((sel + 1) + " / " + n) : "")
+          )
+        ));
+
+        if (tab === "all") {
+          var lets = [];
+          for (var q = 0; q < LETTERS.length; q++) {
+            (function (L) {
+              var cnt = counts[L] || 0;
+              lets.push(h("div", {
+                key: "l" + L,
+                className: "igcs-let" + (L === "*" ? " wide" : "") + (cnt ? "" : " none") + (letter === L ? " on" : "") + (zone === "letters" && letter === L ? " foc" : ""),
+                onClick: function () { if (cnt) { setLetter(L); setSel(0); setZone("list"); } }
+              }, L === "*" ? "Todos" : L));
+            })(LETTERS[q]);
+          }
+          kids.push(h("div", { key: "lt", className: "igcs-letters" }, lets));
+        }
+      }
+
+      if (canTap) {
+        if (banner || panel) {
+          kids.push(h("div", { key: "bk", className: "igcs-tbtn igcs-tback", onClick: function () { if (ref.current.panel) setPanel(false); else exitToHome(); } }, "\u25c4 Voltar"));
+        }
+        if (!panel) {
+          kids.push(h("div", { key: "up", className: "igcs-tbtn igcs-tup", onClick: function () { zap(+1); } }, "\u25b2 Canal +"));
+          kids.push(h("div", { key: "dn", className: "igcs-tbtn igcs-tdn", onClick: function () { zap(-1); } }, "\u25bc Canal \u2212"));
+          kids.push(h("div", { key: "ls", className: "igcs-tbtn igcs-tlist", onClick: function () { openPanel(); } }, "\u2630 Lista"));
+          if (cur && cur.variants.length > 1) kids.push(h("div", { key: "qt", className: "igcs-tbtn igcs-tq", onClick: function () { cycleQuality(); } }, "\u2699 Qualidade"));
+        }
+      }
+
+      return h("div", { className: "igcs-root" }, kids);
+    };
+  };
+})(window);
