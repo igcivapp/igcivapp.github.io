@@ -2138,7 +2138,17 @@
       var auth = (R.useContext(env.authCtx) || {}).authData;
       var favApi = env.favHook();
       var navigate = env.nav ? env.nav() : null;
-      var canTap = !!(appCtx.enableClick || ("ontouchstart" in global) || (global.navigator && global.navigator.maxTouchPoints > 0));
+      /* botoes na tela: so aparecem quando alguem TOCA na tela (celular). Na TV (controle remoto) ficam escondidos.
+         Ajuste manual em Configuracoes > Interface > Botoes na tela: Automatico / Sempre / Nunca. */
+      var tsx = R.useState(false), touchSeen = tsx[0], setTouchSeen = tsx[1];
+      R.useEffect(function () {
+        function f() { setTouchSeen(true); }
+        global.addEventListener("touchstart", f, true);
+        return function () { global.removeEventListener("touchstart", f, true); };
+      }, []);
+      var touchPref = "";
+      try { touchPref = global.localStorage.getItem("igc_touch") || ""; } catch (e) {}
+      var canTap = touchPref === "on" ? true : (touchPref === "off" ? false : !!(appCtx.enableClick || touchSeen));
 
       var ps = (auth && auth.user_settings && auth.user_settings.player) || {};
       var ptype = String(ps.type || "").toLowerCase();
