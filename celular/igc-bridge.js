@@ -1213,22 +1213,16 @@
       return eventsPromise.then(function (evChs) {
         var events = [];
         if (Array.isArray(evChs)) {
-          for (var ei = 0; ei < evChs.length; ei++) {
-            var ch = evChs[ei];
-            if (!ch || !ch.stream_id) continue;
-            events.push({
-              id: ch.stream_id,
-              id_event: ch.stream_id,
-              name: ch.name || ""
-            });
-          }
+          events = evGroupIptv(evChs);
         }
         return evWithTimeout(evGetModel(authData), 8000, null).then(function (model) {
           if (model && model.channels && model.channels.length) {
             // soma: jogos da API (com escudo/placar) + canais de jogos que so existem no IPTV
             var have = {}, merged = model.channels.slice(), mi;
             for (mi = 0; mi < merged.length; mi++) have[String(merged[mi].id)] = 1;
-            for (mi = 0; mi < events.length; mi++) { if (!have[String(events[mi].id)]) merged.push(events[mi]); }
+            var skipGroup = {};
+            for (mi = 0; mi < events.length; mi++) { if (have[String(events[mi].id)]) skipGroup[events[mi].id_event] = 1; }
+            for (mi = 0; mi < events.length; mi++) { if (!have[String(events[mi].id)] && !skipGroup[events[mi].id_event]) merged.push(events[mi]); }
             events = merged;
           }
           return {
@@ -1405,6 +1399,88 @@
     for (i = 0; i < str.length; i++) { h = ((h << 5) + h + str.charCodeAt(i)) | 0; }
     return 100000 + (Math.abs(h) % 900000);
   }
+  // ---- agrupa canais do MESMO jogo em qualidades diferentes (FHD/HD/SD/4K) num evento so ----
+  var EV_SUP = { "\u1d34": "H", "\u1d30": "D", "\u1da0": "F", "\u1d41": "U", "\u2074": "4", "\u1d37": "K", "\u02e2": "S", "\u1d3f": "R", "\u1d2c": "A", "\u1d2e": "B", "\u1d40": "T" };
+  function evUnsup(s) { return String(s || "").replace(/[\u1d34\u1d30\u1da0\u1d41\u2074\u1d37\u02e2\u1d3f\u1d2c\u1d2e\u1d40]/g, function (c) { return EV_SUP[c] || c; }); }
+  var EV_Q = /\b(4k|uhd|2160p?|fhd|full\s*hd|1080p?|hd|720p?|sd|576p?|480p?|360p?|h\.?26[45]|hevc|60\s*fps|50\s*fps|alt|backup|bkp|vip|multi)\b/ig;
+  function evQuality(name) {
+    var n = evUnsup(name).toLowerCase(), lab = "HD", lite = !!global.__IGC_LITE__;
+    if (/\b(4k|uhd|2160)/.test(n)) lab = "4K";
+    else if (/\b(fhd|full\s*hd|1080)/.test(n)) lab = "FHD";
+    else if (/\b(sd|576|480|360)/.test(n)) lab = "SD";
+    var r;
+    if (lite) r = lab === "FHD" ? 0 : (lab === "HD" ? 1 : (lab === "SD" ? 2 : 3));      // aparelho fraco: 4K por ultimo
+    else r = lab === "4K" ? 0 : (lab === "FHD" ? 1 : (lab === "HD" ? 2 : 3));           // aparelho bom: melhor imagem primeiro
+    if (/h\.?265|hevc/.test(n)) r += lite ? 10 : 0.5;
+    return { rank: r, label: lab };
+  }
+  function evDisplayName(name) {
+    var s = evUnsup(name).replace(EV_Q, " ").replace(/^\s*[\[\(]?\s*(br|pt|bra)\s*[\]\)]?\s*[:|\-]\s*/i, "");
+    return s.replace(/\s*[\[\(]\s*[\]\)]\s*/g, " ").replace(/\s+/g, " ").replace(/^[\s:|\-]+|[\s:|\-]+$/g, "");
+  }
+  // chave do jogo: "Time A x Time B" (ordem e canal de TV nao importam); se nao tiver "x", usa o nome sem qualidade
+  function evGameKey(name) {
+    var clean = evDisplayName(name).replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").replace(/^\s+|\s+$/g, ""), m = /^(.*?)\s+(?:x|vs\.?|v)\s+(.*)$/i.exec(clean);
+    if (m) {
+      var A = m[1].split(/[:|]/).pop(), B = m[2].split(/[\-\u2013|:(\[]/)[0];
+      var a = evNorm(A), b = evNorm(B);
+      if (a.length >= 2 && b.length >= 2) return [a, b].sort().join("|");
+    }
+    return evNorm(clean);
+  }
+  // raw: canais [{stream_id,name}] -> entradas {id,id_event,name}; variantes do mesmo jogo dividem o mesmo id_event
+  function evGroupIptv(raw) {
+    var groups = {}, order = [], i, k;
+    for (i = 0; i < raw.length; i++) {
+      var ch = raw[i];
+      if (!ch || !ch.stream_id) continue;
+      k = evGameKey(ch.name);
+      if (!k) k = "id" + ch.stream_id;
+      if (!groups[k]) { groups[k] = []; order.push(k); }
+      var dup = false, g = groups[k];
+      for (var d = 0; d < g.length; d++) if (String(g[d].stream_id) === String(ch.stream_id)) { dup = true; break; }
+      if (!dup) g.push(ch);
+    }
+    var out = [];
+    for (i = 0; i < order.length; i++) {
+      var list = groups[order[i]];
+      list.sort(function (x, y) { return evQuality(x.name).rank - evQuality(y.name).rank; });
+      var eid = evHash("iptv|" + order[i]), title = evDisplayName(list[0].name) || String(list[0].name || "");
+      for (var j = 0; j < list.length; j++) {
+        out.push({
+          id: list[j].stream_id, id_event: eid,
+          name: j === 0 ? title : title + " [ALT] " + evQuality(list[j].name).label
+        });
+      }
+    }
+    return out;
+  }
+  // dentro de um jogo: o mesmo canal em varias qualidades (SporTV FHD/HD/SD) vira UMA opcao so (a melhor)
+  function evCollapseQualities(list) {
+    var groups = {}, order = [], i, k;
+    for (i = 0; i < list.length; i++) {
+      var ch = list[i];
+      k = evStrip(evNormCh(evUnsup(ch.name))) || ("id" + ch.stream_id);
+      if (!groups[k]) { groups[k] = []; order.push(k); }
+      groups[k].push(ch);
+    }
+    var out = [];
+    for (i = 0; i < order.length; i++) {
+      var g = groups[order[i]];
+      g.sort(function (x, y) { return evQuality(x.name).rank - evQuality(y.name).rank; });
+      var best = g[0];
+      if (g.length > 1) {
+        var labs = [], seenL = {}, q;
+        for (q = 0; q < g.length; q++) { var lb = evQuality(g[q].name).label; if (!seenL[lb]) { seenL[lb] = 1; labs.push(lb); } }
+        var copy = {}, key2;
+        for (key2 in best) { if (Object.prototype.hasOwnProperty.call(best, key2)) copy[key2] = best[key2]; }
+        copy.name = evDisplayName(best.name) + " (" + labs.join("/") + ")";
+        best = copy;
+      }
+      out.push(best);
+    }
+    return out;
+  }
   function evIsGamesCat(name) {
     var n = evNorm(name);
     return /jogos|esportes|futebol|sports|campeonatos|copa|liga|eventos/.test(n);
@@ -1564,6 +1640,7 @@
       var gameCatIds = [], i, k;
       for (i = 0; i < cats.length; i++) { if (evIsGamesCat(cats[i].category_name)) gameCatIds.push(String(cats[i].category_id)); }
       var leagues = {}, leagueIds = {}, events = [], channels = [], seenCh = {}, now = new Date();
+      var seenPair = {};
       var nowMin = now.getHours() * 60 + now.getMinutes();
       var dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
       for (i = 0; i < jogos.length; i++) {
@@ -1572,6 +1649,9 @@
         if (!t1 || !t2) continue;
         var st = evStatus(j.status);
         if (st.ended) continue;
+        var pairKey = [evNorm(t1), evNorm(t2)].sort().join("|");
+        if (seenPair[pairKey]) continue;
+        seenPair[pairKey] = 1;
         var i1 = (tm.time1 && tm.time1.img_url) || j.img_time1_url || "", i2 = (tm.time2 && tm.time2.img_url) || j.img_time2_url || "";
         var p1 = tm.time1 && tm.time1.placar !== undefined ? tm.time1.placar : (j.placar_time1 !== undefined ? j.placar_time1 : 0);
         var p2 = tm.time2 && tm.time2.placar !== undefined ? tm.time2.placar : (j.placar_time2 !== undefined ? j.placar_time2 : 0);
@@ -1593,6 +1673,7 @@
           for (q = 0; q < ms.length && list.length < 8; q++) { if (!seen[ms[q].stream_id]) { seen[ms[q].stream_id] = 1; list.push(ms[q]); } }
         }
         if (!list.length) continue;
+        list = evCollapseQualities(list);
         events.push({
           id: evId, leagueId: leagueIds[comp],
           teams: { home: { name: t1, logo: evImg(i1) }, away: { name: t2, logo: evImg(i2) } },
@@ -1603,13 +1684,26 @@
         for (k = 0; k < list.length; k++) {
           var cid = list[k].stream_id;
           // o mesmo canal pode transmitir mais de um jogo: id unico por (evento, canal)
-          channels.push({ id: cid, id_event: evId, name: t1 + " x " + t2 + (k > 0 ? " [ALT] " + (list[k].name || "") : "") });
+          channels.push({ id: cid, id_event: evId, raw: list[k].name, name: t1 + " x " + t2 + (k > 0 ? " [ALT] " + (list[k].name || "") : "") });
         }
       }
       return { leagues: leagues, events: events, channels: channels };
     });
   }
 
+  global.__IGC_EV_DUMP = function (filtro) {
+    if (!evCache.promise) return "abra a tela Eventos primeiro";
+    return evCache.promise.then(function (m) {
+      var f = String(filtro || "").toLowerCase(), out = [];
+      for (var i = 0; i < m.events.length; i++) {
+        var e = m.events[i], t = e.teams.home.name + " x " + e.teams.away.name;
+        if (f && t.toLowerCase().indexOf(f) < 0) continue;
+        out.push("## " + t + " (" + e.kick + ")");
+        for (var k = 0; k < m.channels.length; k++) if (m.channels[k].id_event === e.id) out.push("  " + m.channels[k].id + " | " + (m.channels[k].raw || m.channels[k].name));
+      }
+      var txt = out.join("\n"); console.log(txt); return txt;
+    });
+  };
   function evGetModel(authData) {
     var key = [authData && authData.baseUrl, authData && authData.username].join("|");
     var now = new Date().getTime();
@@ -1691,6 +1785,7 @@
     };
   }
 
+  global.__IGC_EV_TEST__ = { group: evGroupIptv, key: evGameKey };
   global.__IGC_BRIDGE__ = {
     getPanelUrl: getPanelUrl,
     getMac: getMac,
@@ -1847,6 +1942,37 @@
   }, true);
 })(window);
 
+/* ===== Menu lateral no celular Android: 1o toque expande, 2o toque abre ===== */
+(function (global) {
+  "use strict";
+  var doc = global.document, wasCollapsed = false, touched = false;
+
+  function isAndroidApp() {
+    var ua = (global.navigator && global.navigator.userAgent) || "";
+    return !!(global.Spark || global.Android || global.IGCNative || /Android/.test(ua));
+  }
+  function pref() { try { return global.localStorage.getItem("igc_touch") || ""; } catch (e) { return ""; } }
+
+  doc.addEventListener("touchstart", function (e) {
+    touched = true;
+    var t = e.target, inMenu = false;
+    while (t && t !== doc) { if (t.classList && t.classList.contains("navigation-menu")) { inMenu = true; break; } t = t.parentNode; }
+    wasCollapsed = inMenu && !doc.body.classList.contains("menu-expanded");
+  }, true);
+
+  /* chamado pelo clique de cada item do menu; true = nao navegar (so expandiu) */
+  global.__igcMenuTap = function () {
+    if (!touched || pref() === "off" || !isAndroidApp()) return false;
+    if (!wasCollapsed) return false;
+    wasCollapsed = false;
+    try {
+      var nav = doc.querySelector(".navigation-menu");
+      if (nav && nav.className.indexOf("expanded") < 0) nav.focus();
+    } catch (e) {}
+    return true;
+  };
+})(window);
+
 /* ===== IGC Modo Simplificado (Ao vivo estilo receptor) — ES5 ===== */
 (function (global) {
   "use strict";
@@ -1958,8 +2084,16 @@
     else if (/(^|[^A-Z0-9])(FHD|FULL\s?HD|1080[PI]?)([^A-Z0-9]|$)/.test(u)) q = "FHD";
     else if (/(^|[^A-Z0-9])(HD|720P?)([^A-Z0-9]|$)/.test(u)) q = "HD";
     else if (/(^|[^A-Z0-9])(SD|576P?|480P?|360P?)([^A-Z0-9]|$)/.test(u)) q = "SD";
-    var rank = q === "FHD" ? 0 : (q === "HD" || q === "" ? 1 : (q === "4K" ? 2 : 3));
-    if (hevc) rank += 10;
+    var rank;
+    if (global.__IGC_LITE__) {
+      /* aparelho fraco (MXQ): FHD, HD, SD e so por ultimo 4K; H265 depois de tudo */
+      rank = q === "FHD" ? 0 : (q === "HD" || q === "" ? 1 : (q === "SD" ? 2 : 3));
+      if (hevc) rank += 10;
+    } else {
+      /* aparelho bom (Google TV...): 4K, FHD, HD, SD; H265 logo depois do mesmo nivel se o aparelho decodifica */
+      rank = q === "4K" ? 0 : (q === "FHD" ? 1 : (q === "HD" || q === "" ? 2 : 3));
+      if (hevc) rank += hevcOk() ? 0.5 : 10;
+    }
     var label = (q || "Padr\u00e3o") + (hevc ? " H265" : "");
     var base = t.replace(/(^|[^A-Za-z0-9])(4K|UHD|2160P?|FHD|FULL\s?HD|1080[PI]?|HD|720P?|SD|576P?|480P?|360P?|H\.?265|HEVC|H\.?264|50FPS|60FPS)(?=[^A-Za-z0-9]|$)/gi, "$1");
     base = base.replace(/[\[\(]\s*[\]\)]/g, " ").replace(/\s{2,}/g, " ").replace(/[\s\-|:\u00b7\u2022]+$/g, "").replace(/^[\s\-|:\u00b7\u2022]+/g, "");
@@ -2000,8 +2134,17 @@
     return order;
   }
 
+  var hevcCache = null;
+  function hevcOk() {
+    if (hevcCache !== null) return hevcCache;
+    var ok = false;
+    try { ok = !!(global.IGCNative && global.IGCNative.play) || !!(global.MediaSource && global.MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L153.B0"')); } catch (e) { ok = false; }
+    hevcCache = ok;
+    return ok;
+  }
+  /* qualidade escolhida pelo cliente (botao azul); vazio = automatico pelo tipo de aparelho */
   function prefQuality() {
-    try { return global.localStorage.getItem("igc_simple_q") || "FHD"; } catch (e) { return "FHD"; }
+    try { return global.localStorage.getItem("igc_simple_q") || ""; } catch (e) { return ""; }
   }
 
   function pickVariant(g) {
