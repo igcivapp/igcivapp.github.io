@@ -758,6 +758,15 @@
           });
         });
       }
+      return raceDirectPanel(url, directFetchFn);
+    }
+    return fetchXtreamViaFallbacks(url, directFetchFn);
+  }
+
+  /* Servidor lento: em vez de esperar o direto estourar (7 s) e so depois ir pelo painel (mais 14 s),
+     se o direto nao responder em 4 s pede tambem pelo painel e usa o que chegar primeiro. So para player_api (nunca video). */
+  function raceDirectPanel(url, directFetchFn) {
+    if (!getPanelUrl() || url.indexOf("/player_api.php") === -1 || isHttpsPage()) {
       return directWithTimeout(url, 7000).then(function (res) {
         if (res && res.ok) return res;
         setLastXtreamError("Direto HTTP " + (res && res.status));
@@ -767,18 +776,47 @@
         return fetchXtreamViaFallbacks(url, directFetchFn);
       });
     }
-    return fetchXtreamViaFallbacks(url, directFetchFn);
+    return new Promise(function (resolve, reject) {
+      var done = false, directDone = false, panelDone = false, panelStarted = false, lastRes = null, lastErr = null, t0 = Date.now(), tm = 0;
+      function finish(res, via) {
+        if (done) return;
+        done = true; if (tm) clearTimeout(tm);
+        try { if (global.__igcDbgLog) global.__igcDbgLog(["XT_VIA", { via: via, ms: Date.now() - t0 }]); } catch (e) {}
+        resolve(res);
+      }
+      function maybeFail() {
+        if (done || !directDone || (panelStarted && !panelDone)) return;
+        if (!panelStarted) { startPanel(); return; }
+        done = true;
+        if (lastRes) resolve(lastRes); else reject(lastErr || new Error("falha"));
+      }
+      function startPanel() {
+        if (panelStarted || done) return;
+        panelStarted = true;
+        viaXtreamProxy(url).then(function (res) {
+          panelDone = true;
+          if (res && res.ok) finish(res, "painel"); else { lastRes = lastRes || res; maybeFail(); }
+        }, function (err) {
+          panelDone = true; lastErr = lastErr || err;
+          setLastXtreamError("Proxy erro: " + ((err && err.message) || "falha"));
+          maybeFail();
+        });
+      }
+      tm = setTimeout(startPanel, 4000);
+      directWithTimeout(url, 20000).then(function (res) {
+        directDone = true;
+        if (res && res.ok) finish(res, "direto");
+        else { setLastXtreamError("Direto HTTP " + (res && res.status)); lastRes = res; maybeFail(); }
+      }, function (err) {
+        directDone = true; lastErr = err;
+        setLastXtreamError("Direto erro: " + ((err && err.message) || "falha") + " (tentando proxy)");
+        maybeFail();
+      });
+    });
   }
 
   function fetchXtreamRawNoDns(url, directFetchFn) {
-    return directWithTimeout(url, 7000).then(function (res) {
-      if (res && res.ok) return res;
-      setLastXtreamError("Direto HTTP " + (res && res.status));
-      return fetchXtreamViaFallbacks(url, directFetchFn);
-    }, function (err) {
-      setLastXtreamError("Direto erro: " + ((err && err.message) || "falha") + " (tentando proxy)");
-      return fetchXtreamViaFallbacks(url, directFetchFn);
-    });
+    return raceDirectPanel(url, directFetchFn);
   }
 
   function fetchXtreamViaFallbacks(url, directFetchFn) {
