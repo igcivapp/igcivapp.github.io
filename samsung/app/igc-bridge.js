@@ -2042,6 +2042,27 @@
   getMac();
 })(typeof window !== "undefined" ? window : this);
 
+/* fileiras de streaming repetidas: a 1a fica com as chaves normais, as repetidas ganham "~1", "~2"... */
+(function (global) {
+  global.__igcRowKeyH = function (R, type, items) {
+    var ref = R.useRef(null);
+    if (ref.current === null) {
+      var ids = [];
+      for (var i = 0; i < Math.min(4, (items || []).length); i++) ids.push(items[i] && items[i].id);
+      var sig = String(type) + ":" + ids.join(","), reg = global.__igcRowReg || (global.__igcRowReg = {});
+      var used = reg[sig] || (reg[sig] = {}), n = 0;
+      while (used[n]) n++;
+      used[n] = 1;
+      ref.current = { sig: sig, n: n, tag: n ? "~" + n : "" };
+    }
+    R.useEffect(function () {
+      var r = ref.current;
+      return function () { try { delete global.__igcRowReg[r.sig][r.n]; } catch (e) {} };
+    }, []);
+    return ref.current.tag;
+  };
+})(window);
+
 /* ===== IGC Lite (aparelhos lentos) + Diagnostico de video — ES5 ===== */
 (function (global) {
   "use strict";
