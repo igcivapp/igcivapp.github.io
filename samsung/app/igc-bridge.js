@@ -1,8 +1,30 @@
+/* (compatibilidade com WebView antigo: so no app da box) */
+
 /* IGC debug: registro na tela (so com DEBUG:true no igc-config.js). Guarda as ultimas linhas mesmo se o app reiniciar. */
 (function (global) {
   var cfg = global.__IGC_CONFIG__ || {};
-  if (!cfg.DEBUG) return;
-  var KEY = "igc_dbg", MAX = 40, box = null;
+  /* liga/desliga pelo controle: aperte 0 sete vezes seguidas (em ate 4 s). Fica salvo ate desligar.
+     (sete porque a senha de adultos e 0000) */
+  var zeros = [];
+  global.addEventListener("keydown", function (e) {
+    var k = e.keyCode;
+    if (k !== 48 && k !== 96) return;
+    var now = new Date().getTime();
+    zeros.push(now);
+    while (zeros.length && now - zeros[0] > 4000) zeros.shift();
+    if (zeros.length >= 7) {
+      zeros = [];
+      try {
+        var on = global.localStorage.getItem("igc_dbg_on") === "1";
+        if (on) global.localStorage.removeItem("igc_dbg_on"); else { global.localStorage.setItem("igc_dbg_on", "1"); global.localStorage.removeItem("igc_dbg"); global.localStorage.setItem("igc_dbg_start", "1"); }
+      } catch (x) {}
+      global.location.reload();
+    }
+  }, true);
+  var onFlag = false;
+  try { onFlag = global.localStorage.getItem("igc_dbg_on") === "1"; } catch (e) {}
+  if (!cfg.DEBUG && !onFlag) return;
+  var KEY = "igc_dbg", MAX = 60, box = null, sendBuf = [], sendState = "";
   var t0 = new Date().getTime();
   var sid;
   try { sid = global.sessionStorage.getItem("igc_sid"); if (!sid) { sid = String(Math.floor(Math.random() * 9000) + 1000); global.sessionStorage.setItem("igc_sid", sid); } } catch (e) { sid = "?"; }
@@ -14,6 +36,8 @@
     var a = read(); a.push(hhmmss() + " #" + nload + " s" + sid + " " + String(msg).slice(0, 140));
     while (a.length > MAX) a.shift();
     try { global.localStorage.setItem(KEY, JSON.stringify(a)); } catch (e) {}
+    sendBuf.push(a[a.length - 1]);
+    if (sendBuf.length > 400) sendBuf.splice(0, sendBuf.length - 400);
     draw();
   }
   global.__igcLog = log;
@@ -22,10 +46,10 @@
       if (!global.document.body) return;
       if (!box) {
         box = global.document.createElement("pre");
-        box.style.cssText = "position:fixed;left:0;top:0;width:52vw;max-height:100vh;overflow:hidden;margin:0;padding:6px;z-index:2147483647;background:rgba(0,0,0,.78);color:#0f0;font:11px/1.25 monospace;white-space:pre-wrap;pointer-events:none";
+        box.style.cssText = "position:fixed;right:0;top:0;width:46vw;max-height:100vh;overflow:hidden;margin:0;padding:6px;z-index:2147483647;background:rgba(0,0,0,.8);color:#0f0;font:12px/1.25 monospace;white-space:pre-wrap;pointer-events:none";
         global.document.body.appendChild(box);
       }
-      box.textContent = "IGC DEBUG (tire foto)\n" + read().slice(-28).join("\n");
+      box.textContent = "IGC DEBUG (0 x7 desliga)" + (sendState ? " \u00b7 painel: " + sendState : "") + "\n" + read().slice(-30).join("\n");
     } catch (e) {}
   }
   var nt = "";
@@ -57,6 +81,34 @@
       log("video " + n + " " + v.videoWidth + "x" + v.videoHeight + (v.error ? " err=" + v.error.code : "") + " " + src);
     }, true);
   });
+  // eventos do app (pedidos ao servidor): so os uteis
+  global.__igcDbgLog = function (a) {
+    try {
+      var ev = a && typeof a[0] === "string" ? a[0] : "", d = a && (typeof a[0] === "string" ? a[1] : a[0]);
+      if (ev === "REQ_TRY") return;
+      var t = "";
+      if (d && typeof d === "object") { var k; for (k in d) { var v = d[k]; if (k === "base") v = String(v).replace(/^https?:\/\//, "").slice(0, 22); v = String(v).replace(/(username|password|token)=[^&\s]*/gi, "$1=***").replace(/\/(live|movie|series)\/[^\/]+\/[^\/]+\//, "/$1/***/***/"); t += " " + k + "=" + v.slice(0, 70); } }
+      log("APP " + ev + t);
+    } catch (e) {}
+  };
+  // teclas e foco (para achar comando dobrado / foco perdido)
+  function focusDesc() {
+    try {
+      var f = global.document.querySelector('[data-focused="true"]');
+      var a = global.document.activeElement;
+      var fd = f ? ((f.getAttribute("data-focus-key") || "") + " '" + String(f.textContent || "").replace(/\s+/g, " ").trim().slice(0, 22) + "'") : "nenhum";
+      var ad = a ? (a.tagName + (a.className ? "." + String(a.className).split(" ")[0] : "")) : "-";
+      return "foco=" + fd + " | ativo=" + ad;
+    } catch (e) { return "foco=?"; }
+  }
+  ["keydown", "keyup"].forEach(function (t) {
+    global.addEventListener(t, function (e) {
+      var k = e.keyCode;
+      if (t === "keyup" && k >= 37 && k <= 40) return;
+      log((t === "keydown" ? "TECLA " : "solta ") + k + " " + (e.key || "") + (e.repeat ? " rep" : "") + (e.isTrusted === false ? " (app)" : " (real)"));
+      if (t === "keydown") global.setTimeout(function () { log("   -> " + focusDesc()); }, 120);
+    }, true);
+  });
   // console.error
   try { var ce = console.error; console.error = function () { try { log("cerr " + Array.prototype.slice.call(arguments).join(" ").slice(0, 120)); } catch (x) {} return ce.apply(console, arguments); }; } catch (e) {}
   // marcador de vida a cada 5s (ultimo antes de morrer)
@@ -64,6 +116,61 @@
   try { var al = global.localStorage.getItem("igc_dbg_alive"); if (al) log("ultimo-vivo-anterior: " + al); } catch (e) {}
   global.addEventListener("DOMContentLoaded", draw);
   setInterval(draw, 2000);
+  /* manda o log para o painel (guia "Logs (debug)") a cada 10 s enquanto o debug estiver ligado */
+  var nativeLast = "", busy = false;
+  function nativeNew() {
+    try {
+      if (!global.IGCNative || !global.IGCNative.logTail) return [];
+      var arr = String(global.IGCNative.logTail("60") || "").split("\n"), out = [], i, at = -1;
+      if (nativeLast) for (i = arr.length - 1; i >= 0; i--) if (arr[i] === nativeLast) { at = i; break; }
+      for (i = at + 1; i < arr.length; i++) if (arr[i]) out.push("NATIVO " + arr[i]);
+      if (arr.length && arr[arr.length - 1]) nativeLast = arr[arr.length - 1];
+      return out;
+    } catch (e) { return []; }
+  }
+  function appName() {
+    if (global.IGCNative && global.IGCNative.playFull) return "IGC Media Box";
+    if (global.Spark || global.Android) return "APK Android";
+    return "Navegador/TV";
+  }
+  function sendNow() {
+    if (busy) return;
+    var B = global.__IGC_BRIDGE__;
+    if (!B || !B.getPanelUrl || !B.getMac) return;
+    var panel = "", mac = "";
+    try { panel = B.getPanelUrl() || ""; mac = B.getMac() || ""; } catch (e) {}
+    if (!panel || !mac) { sendState = "sem painel/MAC"; draw(); return; }
+    var start = false;
+    try { start = global.localStorage.getItem("igc_dbg_start") === "1"; } catch (e) {}
+    var nat = nativeNew();
+    if (!sendBuf.length && !nat.length && !start) return;
+    var lines = sendBuf.slice(0, 150).concat(nat);
+    var ver = "", dev = "";
+    try { if (global.IGCNative && global.IGCNative.appInfo) { var ai = String(global.IGCNative.appInfo()).split("|"); ver = ai[0]; dev = ai[1]; } } catch (e) {}
+    try { dev = (dev ? dev + " | " : "") + screen.width + "x" + screen.height + " | " + navigator.userAgent.slice(0, 120); } catch (e) {}
+    var body = JSON.stringify({ mac: mac, app: appName(), ver: ver, dev: dev, start: start ? 1 : 0, lines: lines });
+    var n = Math.min(150, sendBuf.length);
+    busy = true;
+    try {
+      var x = new XMLHttpRequest();
+      x.open("POST", panel + "/api/applog.php", true);
+      x.setRequestHeader("Content-Type", "text/plain");
+      x.timeout = 15000;
+      x.onload = function () {
+        busy = false;
+        if (x.status === 200) {
+          sendBuf.splice(0, n);
+          if (start) { try { global.localStorage.removeItem("igc_dbg_start"); } catch (e) {} }
+          sendState = "enviado " + hhmmss();
+        } else sendState = "erro " + x.status;
+        draw();
+      };
+      x.onerror = x.ontimeout = function () { busy = false; sendState = "sem conex\u00e3o"; draw(); };
+      x.send(body);
+    } catch (e) { busy = false; }
+  }
+  global.setTimeout(sendNow, 4000);
+  global.setInterval(sendNow, 10000);
 })(window);
 
 (function (global) {
@@ -247,7 +354,8 @@
 
       xhr.open(method, url, true);
       if (method === "POST") {
-        xhr.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+        /* text/plain: o WebView antigo nao faz o "preflight" de CORS (que falhava no painel); o PHP le o JSON do corpo igual */
+        xhr.setRequestHeader("Content-Type", "text/plain;charset=UTF-8");
       }
       xhr.timeout = t;
 
@@ -1201,7 +1309,30 @@
       return Promise.resolve({ success: false, error: "Sessão inválida." });
     }
     return loadXtreamCatalog(authData).then(function (cat) {
-      return { success: true, data: cat };
+      /* a tela de pesquisa espera {id,name,image}; o Xtream manda stream_id/series_id e stream_icon/cover */
+      function mapList(list, kind) {
+        var out = [];
+        if (!Array.isArray(list)) return out;
+        for (var i = 0; i < list.length; i++) {
+          var it = list[i];
+          if (!it) continue;
+          var id = kind === "series" ? it.series_id : it.stream_id;
+          if (id == null) id = it.id;
+          out.push({
+            id: id,
+            name: it.name || it.title || "",
+            image: (kind === "series" ? (it.cover || it.stream_icon) : (it.stream_icon || it.cover)) || it.image || "",
+            category_id: it.category_id,
+            rating: it.rating,
+            added: it.added || it.last_modified,
+            container_extension: it.container_extension,
+            stream_id: it.stream_id,
+            series_id: it.series_id
+          });
+        }
+        return out;
+      }
+      return { success: true, data: { vod: mapList(cat.vod, "vod"), series: mapList(cat.series, "series"), live: mapList(cat.live, "live") } };
     });
   }
 
@@ -1759,6 +1890,10 @@
     });
   }
 
+  /* memoria baixa (chamado pelo app nativo): solta caches que podem ser refeitos */
+  global.__igcFreeMem = function () {
+    try { evCache.promise = null; evCache.at = 0; } catch (e) {}
+  };
   global.__IGC_EV_DUMP = function (filtro) {
     if (!evCache.promise) return "abra a tela Eventos primeiro";
     return evCache.promise.then(function (m) {
@@ -1936,8 +2071,11 @@
     st.id = "igc-lite";
     st.appendChild(doc.createTextNode(
       "*,*:before,*:after{animation-duration:.001s!important;animation-delay:0s!important;animation-iteration-count:1!important;" +
-      "transition-duration:.001s!important;transition-delay:0s!important;box-shadow:none!important;text-shadow:none!important;" +
-      "-webkit-backdrop-filter:none!important;backdrop-filter:none!important;scroll-behavior:auto!important;will-change:auto!important}"));
+      "transition-duration:.001s!important;transition-delay:0s!important;text-shadow:none!important;" +
+      "-webkit-backdrop-filter:none!important;backdrop-filter:none!important;scroll-behavior:auto!important;will-change:auto!important}" +
+      /* desfoques e zoom de fundo pesam muito em TV box fraca. (box-shadow fica: e o contorno vermelho do foco) */
+      ".hero-bg-zoom,.hero-bg-layer,.hero-bg-fit,.hero-bg{animation:none!important;transform:none!important;filter:none!important}" +
+      "[class*=blur],[class*=Blur]{filter:none!important}"));
     doc.head.appendChild(st);
     try { doc.documentElement.className += " igc-lite"; } catch (e) {}
   }
@@ -2114,7 +2252,9 @@
   function nativeAvail() {
     try {
       var c = global.__IGC_CONFIG__ || {};
-      return !!(global.IGCNative && global.IGCNative.play) && c.NATIVE_PLAYER !== false;
+      var pref = "";
+      try { pref = global.localStorage.getItem("igc_live_player") || ""; } catch (e2) {}
+      return !!(global.IGCNative && global.IGCNative.play) && c.NATIVE_PLAYER !== false && pref !== "web";
     } catch (e) { return false; }
   }
   /* deixa a pagina transparente para o video nativo aparecer por tras */
@@ -2214,10 +2354,11 @@
       var key = fold(base).toUpperCase().replace(/\s+/g, " ");
       var g = groups[key];
       if (!g) {
-        g = groups[key] = { id: c.id, title: base, image: c.image || "", key: key, letter: letterOf(key), variants: [], idx: i };
+        g = groups[key] = { id: c.id, title: base, image: c.image || "", key: key, letter: letterOf(key), variants: [], idx: i, cats: {} };
         order.push(g);
       }
       if (!g.image && c.image) g.image = c.image;
+      if (c.cat) g.cats[c.cat] = 1;
       g.variants.push({ id: c.id, label: pq.label, q: pq.q, rank: pq.rank, n: i, title: shown });
     }
     for (var k = 0; k < order.length; k++) {
@@ -2378,7 +2519,9 @@
           return "/home";
         }
       }
-      if (ls.getItem("igc_ui") === "simple") { global.__igcBootLive = true; return "/live"; }
+      var uiq = ls.getItem("igc_ui");
+      /* Box (ExoPlayer): Modo Simplificado e o padrao, porque o D-pad da lista normal falha no WebView antigo */
+      if (uiq === "simple" || (!uiq && global.IGCNative && global.IGCNative.playFull)) { global.__igcBootLive = true; return "/live"; }
     } catch (e) {}
     return "/home";
   }
@@ -2475,6 +2618,9 @@
       var s14 = R.useState(null), epg = s14[0], setEpg = s14[1];
       var s15 = R.useState(0), nonce = s15[0], setNonce = s15[1];
       var s16 = R.useState(0), reloadKey = s16[0], setReloadKey = s16[1];
+      var s17 = R.useState(function () { try { return global.localStorage.getItem("igc_simple_cat") || null; } catch (e) { return null; } }), cat = s17[0], setCat0 = s17[1];
+      function setCat(v) { try { if (v) global.localStorage.setItem("igc_simple_cat", v); else global.localStorage.removeItem("igc_simple_cat"); } catch (e) {} setCat0(v); }
+      var s18 = R.useState(false), catPick = s18[0], setCatPick = s18[1];
 
       var timers = R.useRef({});
       var ref = R.useRef({});
@@ -2515,23 +2661,53 @@
         return m;
       }, [favItems, byId]);
 
-      var counts = R.useMemo(function () {
-        var m = { "*": all.length };
-        for (var i = 0; i < all.length; i++) m[all[i].letter] = (m[all[i].letter] || 0) + 1;
-        return m;
+      /* categorias (guia): nomes vindos da lista de categorias que o app ja guardou */
+      var catList = R.useMemo(function () {
+        var cnt = {}, i, k;
+        for (i = 0; i < all.length; i++) for (k in all[i].cats) cnt[k] = (cnt[k] || 0) + 1;
+        var out = [{ id: null, name: "Todos os canais", n: all.length }], used = {};
+        var cached = [];
+        try { var o = JSON.parse(global.localStorage.getItem("categories") || "{}"); cached = Array.isArray(o && o.live) ? o.live : []; } catch (e) {}
+        for (i = 0; i < cached.length; i++) {
+          var cc = cached[i] || {}, id = String(cc.category_id != null ? cc.category_id : (cc.id != null ? cc.id : ""));
+          if (!id || !cnt[id] || used[id]) continue;
+          used[id] = 1;
+          out.push({ id: id, name: String(cc.category_name || cc.name || cc.title || ("Categoria " + id)), n: cnt[id] });
+        }
+        for (k in cnt) if (!used[k]) out.push({ id: k, name: "Categoria " + k, n: cnt[k] });
+        return out;
       }, [all]);
+      var catOk = false;
+      for (var ci = 0; ci < catList.length; ci++) if (catList[ci].id === cat) { catOk = true; break; }
+      var catNow = catOk ? cat : null;
+      var catName = "Todos os canais";
+      for (var cj = 0; cj < catList.length; cj++) if (catList[cj].id === catNow) catName = catList[cj].name;
+      var catAll = R.useMemo(function () {
+        if (!catNow) return all;
+        var out = [];
+        for (var i = 0; i < all.length; i++) if (all[i].cats[catNow]) out.push(all[i]);
+        return out;
+      }, [all, catNow]);
+
+      var counts = R.useMemo(function () {
+        var m = { "*": catAll.length };
+        for (var i = 0; i < catAll.length; i++) m[catAll[i].letter] = (m[catAll[i].letter] || 0) + 1;
+        return m;
+      }, [catAll]);
 
       var viewList = R.useMemo(function () {
         if (tab === "fav") return favList;
-        if (letter === "*") return all;
+        if (letter === "*") return catAll;
         var out = [];
-        for (var i = 0; i < all.length; i++) if (all[i].letter === letter) out.push(all[i]);
+        for (var i = 0; i < catAll.length; i++) if (catAll[i].letter === letter) out.push(catAll[i]);
         return out;
-      }, [tab, letter, all, favList]);
+      }, [tab, letter, catAll, favList]);
 
       var cur = curId !== null && byId[String(curId)] ? byId[String(curId)] : null;
       var zapTab = (zapTab0 === "fav" && favList.length && cur && favSet[cur.key]) ? "fav" : "all";
-      var zapList = zapTab === "fav" ? favList : all;
+      var curInCat = false;
+      if (cur && catNow) for (var zi = 0; zi < catAll.length; zi++) if (catAll[zi].key === cur.key) { curInCat = true; break; }
+      var zapList = zapTab === "fav" ? favList : (curInCat ? catAll : all);
       var curVar = null;
       if (cur) for (var cv = 0; cv < cur.variants.length; cv++) if (String(cur.variants[cv].id) === String(curId)) { curVar = cur.variants[cv]; break; }
       var triedRef = R.useRef({ key: "", ids: {} });
@@ -2539,6 +2715,7 @@
       /* o último estado, sempre disponível para o teclado */
       ref.current = {
         navigate: navigate, favItems: favItems, byId: byId, curVar: curVar, all: all, status: status, cur: cur, curId: curId, zapList: zapList, zapTab: zapTab, panel: panel, zone: zone, tab: tab, qualFoc: qualFoc,
+        catList: catList, catAll: catAll, catNow: catNow, catPick: catPick,
         letter: letter, sel: sel, viewList: viewList, favList: favList, favSet: favSet, counts: counts, numBuf: numBuf, banner: banner
       };
 
@@ -2574,7 +2751,7 @@
           var raw = Array.isArray(arr) ? arr : [];
           for (var i = 0; i < raw.length; i++) {
             var m = env.mapCh(raw[i]);
-            if (m) list.push(m);
+            if (m) { m.cat = raw[i] && raw[i].category_id != null ? String(raw[i].category_id) : ""; list.push(m); }
           }
           var prepared = prepare(list);
           setAll(prepared);
@@ -2808,8 +2985,9 @@
         var s = ref.current;
         var t = which || s.zapTab;
         if (t === "fav" && !s.favList.length) { say("Voc\u00ea ainda n\u00e3o tem favoritos. Abra a lista e segure OK (ou o bot\u00e3o amarelo) para favoritar."); t = "all"; }
-        var list = t === "fav" ? s.favList : s.all;
+        var list = t === "fav" ? s.favList : s.catAll;
         var at = Math.max(0, indexOfCur(list, s));
+        setCatPick(false);
         setTab(t);
         setLetter("*");
         setSel(at);
@@ -2838,8 +3016,22 @@
         if (t === "fav" && !s.favList.length) { say("Voc\u00ea ainda n\u00e3o tem favoritos"); return; }
         setTab(t);
         setLetter("*");
-        var list = t === "fav" ? s.favList : s.all, at = Math.max(0, indexOfCur(list, s));
+        var list = t === "fav" ? s.favList : s.catAll, at = Math.max(0, indexOfCur(list, s));
         setSel(at);
+      }
+
+      /* guia de categorias: abre a lista de categorias no lugar dos canais */
+      function openCats() {
+        var s = ref.current, at = 0;
+        for (var i = 0; i < s.catList.length; i++) if (s.catList[i].id === s.catNow) { at = i; break; }
+        setTab("all"); setCatPick(true); setZone("list"); setSel(at);
+      }
+      function chooseCat(c) {
+        if (!c) return;
+        setCat(c.id); setCatPick(false); setTab("all"); setLetter("*"); setZone("list");
+        var s = ref.current, list = [], i;
+        if (!c.id) list = s.all; else for (i = 0; i < s.all.length; i++) if (s.all[i].cats[c.id]) list.push(s.all[i]);
+        setSel(Math.max(0, indexOfCur(list, s)));
       }
 
       /* ---- teclado (receptor/controle remoto) ---- */
@@ -2856,6 +3048,7 @@
             later("num", function () { var v = parseInt(ref.current.numBuf, 10); setNumBuf(""); if (v) jumpToNumber(v); }, 1800);
           } else if (isBack) {
             if (s.numBuf) { setNumBuf(s.numBuf.slice(0, -1)); }
+            else if (s.panel && s.catPick) setCatPick(false);
             else if (s.panel) setPanel(false);
             else exitToHome();
           } else if (k === 427 || key === "ChannelUp" || (k === 33 && !s.panel)) {
@@ -2877,6 +3070,14 @@
             else if (k === 13) openPanel();
             else if (k === 37) openPanel("fav");
             else if (k === 39) openPanel("all");
+            else handled = false;
+          } else if (s.catPick) {
+            var nc = s.catList.length;
+            if (k === 38) { if (s.sel > 0) setSel(s.sel - 1); else { setCatPick(false); setZone("tabs"); } }
+            else if (k === 40) setSel(clamp(s.sel + 1, 0, Math.max(0, nc - 1)));
+            else if (k === 33 || k === 37) setSel(clamp(s.sel - ROWS, 0, Math.max(0, nc - 1)));
+            else if (k === 34 || k === 39) setSel(clamp(s.sel + ROWS, 0, Math.max(0, nc - 1)));
+            else if (k === 13) chooseCat(s.catList[s.sel]);
             else handled = false;
           } else {
             var n = s.viewList.length;
@@ -2909,6 +3110,7 @@
               }
               else if (k === 37) chooseTab("all");
               else if (k === 39) { if (s.tab === "fav" || !s.favList.length) setQualFoc(true); else chooseTab("fav"); }
+              else if (k === 13 && s.tab === "all") openCats();
               else if (k === 40 || k === 13) setZone("list");
               else if (k === 38) { handled = true; }
               else handled = false;
@@ -3007,7 +3209,26 @@
       if (numBuf) kids.push(h("div", { key: "n", className: "igcs-num" }, numBuf));
       if (toast) kids.push(h("div", { key: "t", className: "igcs-toast" }, toast));
 
-      if (panel) {
+      if (panel && catPick) {
+        var nC = catList.length, startC = clamp(sel - 4, 0, Math.max(0, nC - ROWS)), rowsC = [];
+        for (var ic = startC; ic < Math.min(nC, startC + ROWS); ic++) {
+          (function (c, idx) {
+            rowsC.push(h("div", { key: "c" + idx, className: "igcs-row" + (idx === sel ? " sel" : ""), onClick: function () { chooseCat(c); } },
+              h("div", { className: "igcs-rnum" }, c.id === catNow ? "\u25b6" : ""),
+              h("div", { className: "igcs-rname" }, c.name),
+              h("div", { className: "igcs-rq" }, String(c.n))
+            ));
+          })(catList[ic], ic);
+        }
+        kids.push(h("div", { key: "p", className: "igcs-panel" },
+          h("div", { className: "igcs-tabs" }, h("div", { className: "igcs-tab on" }, "Categorias (" + (nC - 1) + ")")),
+          h("div", { className: "igcs-list" }, rowsC),
+          h("div", { className: "igcs-foot" },
+            h("span", null, "OK escolher categoria   \u25c4 \u25ba p\u00e1gina   Voltar fechar"),
+            h("span", null, (sel + 1) + " / " + nC)
+          )
+        ));
+      } else if (panel) {
         var n = viewList.length;
         var start = clamp(sel - 4, 0, Math.max(0, n - ROWS));
         var rows = [];
@@ -3036,13 +3257,13 @@
 
         kids.push(h("div", { key: "p", className: "igcs-panel" },
           h("div", { className: "igcs-tabs" },
-            h("div", { className: "igcs-tab" + (tab === "all" ? " on" : "") + (zone === "tabs" && !qualFoc && tab === "all" ? " foc" : ""), onClick: function () { chooseTab("all"); } }, "Todos os canais (" + all.length + ")"),
+            h("div", { className: "igcs-tab" + (tab === "all" ? " on" : "") + (zone === "tabs" && !qualFoc && tab === "all" ? " foc" : ""), onClick: function () { if (ref.current.tab === "all") openCats(); else chooseTab("all"); } }, catName + " (" + catAll.length + ") \u25be"),
             h("div", { className: "igcs-tab" + (tab === "fav" ? " on" : "") + (zone === "tabs" && !qualFoc && tab === "fav" ? " foc" : ""), onClick: function () { chooseTab("fav"); } }, "\u2605 Favoritos (" + favList.length + ")"),
             h("div", { className: "igcs-tab" + (zone === "tabs" && qualFoc ? " foc" : ""), onClick: function () { cycleQuality(); } }, "Qualidade: " + (curVar ? curVar.label : "Auto"))
           ),
           h("div", { className: "igcs-list" }, listBody),
           h("div", { className: "igcs-foot" },
-            h("span", null, "OK assistir   segure OK favoritar   \u25c4 \u25ba p\u00e1gina   Voltar fechar"),
+            h("span", null, zone === "tabs" && !qualFoc && tab === "all" ? "OK: escolher categoria" : "OK assistir   segure OK favoritar   \u25c4 \u25ba p\u00e1gina   Voltar fechar"),
             h("span", null, n ? ((sel + 1) + " / " + n) : "")
           ),
           colorLegend(h)
@@ -3078,5 +3299,177 @@
 
       return h("div", { className: "igcs-root" }, kids);
     };
+  };
+})(window);
+
+/* IGC: player nativo (ExoPlayer) em tela cheia para filmes, series, ao vivo do modo normal e eventos.
+   So age no app Android com ExoPlayer (window.IGCNative.playFull). Nos outros aparelhos nao faz nada. */
+(function (global) {
+  "use strict";
+  function getEnv() { try { return global.__IGC_ENV_F__ ? global.__IGC_ENV_F__() : null; } catch (e) { return null; } }
+  function urlOf(s) { return typeof s === "string" ? s : (s && (s.src || s.url || s.file)) || ""; }
+  function isSeriesRoute() { try { return /playerSerie/i.test(global.location.pathname + global.location.hash); } catch (e) { return false; } }
+
+  var VodC = null, LiveC = null, ENV = null;
+
+  /* Extensao que funcionou para cada filme (o "Continuar assistindo" nao guarda a extensao e abria .mp4 errado) */
+  function extMap() { try { return JSON.parse(global.localStorage.getItem("igc_vod_ext") || "{}"); } catch (e) { return {}; } }
+  function saveExt(id, url) {
+    try {
+      var m = /\/movie\/[^?]*\.([a-z0-9]{2,4})(\?|$)/i.exec(url || ""), mm = extMap();
+      if (!id || !m) return;
+      mm[String(id)] = m[1].toLowerCase();
+      global.localStorage.setItem("igc_vod_ext", JSON.stringify(mm));
+    } catch (e) {}
+  }
+  /* para cada endereco de filme, tenta tambem as outras extensoes comuns (a que funcionou antes vem primeiro) */
+  function expandVod(urls, id) {
+    var known = extMap()[String(id || "")], exts = ["mp4", "mkv", "avi", "m4v", "ts"], out = [], seen = {}, i, j;
+    function add(u) { if (u && !seen[u]) { seen[u] = 1; out.push(u); } }
+    for (i = 0; i < urls.length; i++) {
+      var m = /^(.*\/movie\/[^?]*?)\.([a-z0-9]{2,4})(\?.*)?$/i.exec(urls[i]);
+      if (!m) { add(urls[i]); continue; }
+      if (known) add(m[1] + "." + known + (m[3] || ""));
+      add(urls[i]);
+    }
+    for (i = 0; i < urls.length; i++) {
+      var m2 = /^(.*\/movie\/[^?]*?)\.([a-z0-9]{2,4})(\?.*)?$/i.exec(urls[i]);
+      if (!m2) continue;
+      for (j = 0; j < exts.length; j++) add(m2[1] + "." + exts[j] + (m2[3] || ""));
+    }
+    return out;
+  }
+
+  function box(h, text) {
+    return h("div", { style: { position: "fixed", left: 0, top: 0, right: 0, bottom: 0, background: "#000", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "3.2vh", zIndex: 5, textAlign: "center", padding: "0 6vw" } }, text);
+  }
+
+  function build() {
+    var E = getEnv(); if (!E) return false;
+    ENV = E;
+    var R = E.R, h = R.createElement;
+
+    /* filmes e series: abre o ExoPlayer em tela cheia com os controles dele (play/pausa/avancar) */
+    VodC = function (p) {
+      var api = E.favHook() || {};
+      var nav = E.nav ? E.nav() : null;
+      var st = R.useState("Abrindo player..."), msg = st[0], setMsg = st[1];
+      var started = R.useRef(false);
+      var urls = [], i;
+      for (i = 0; i < (p.sources || []).length; i++) { var u0 = urlOf(p.sources[i]); if (u0) urls.push(u0); }
+      var srcKey = urls.join(",");
+      R.useEffect(function () {
+        /* a lista de enderecos chega um instante depois: espera ela e abre uma vez so */
+        if (!urls.length || started.current) return;
+        started.current = true;
+        var alive = true, d = p.details || {}, id = d.id || d.stream_id || d.episodeId;
+        /* episodio de serie: o app nao muda o endereco da pagina, entao reconhece pelos dados/endereco do video */
+        var series = isSeriesRoute() || !!d.serie || /\/series(hls)?\//i.test(urls[0] || "");
+        var sId = d.serie && d.serie.id, sSeason = d.seasonNumber, sEp = d.episode_number != null ? d.episode_number : (d.episode_num != null ? d.episode_num : (d.number != null ? d.number : d.num));
+        var sOk = series && sId != null && sSeason != null && sEp != null;
+        if (!series) urls = expandVod(urls, id);
+        function back() { try { if (nav) nav(-1); else global.history.back(); } catch (e) { try { global.history.back(); } catch (e2) {} } }
+        global.__igcFullEvent = function (state, info) {
+          if (!alive) return;
+          var parts = String(info || "0|0").split("|"), pos = parseInt(parts[0], 10) || 0, dur = parseInt(parts[1], 10) || 0;
+          if (!series && id && pos > 5 && parts[2]) saveExt(id, parts[2]);
+          if (!series && id && api.setVodProgress) {
+            try {
+              if (state === "ended" || (dur > 0 && pos >= Math.floor(dur * 0.95))) { if (api.removeVodProgress) api.removeVodProgress(id); }
+              else if (pos > 15) api.setVodProgress({ id: id, title: d.title || d.name || "", image: d.backdrop || d.cover || d.logo || "", totalDurationSec: dur, lastPositionSec: pos, hls: /m3u8|hls/i.test(urls[0] || "") });
+            } catch (e) {}
+          }
+          if (sOk) {
+            try {
+              var sv = d.serie || {}, img = sv.backdrop || sv.cover || sv.logo || "";
+              var done = state === "ended" || (dur > 0 && pos >= Math.max(Math.floor(dur * 0.95), dur - 60));
+              if (done) { if (api.removeSeriesEpisodeProgress) api.removeSeriesEpisodeProgress(sId, sSeason, sEp); }
+              else if (pos > 15) {
+                if (api.setSeriesState) api.setSeriesState({ id: sId, title: sv.title || "", image: img, currentSeason: sSeason, currentEpisode: sEp });
+                if (api.setSeriesEpisodeProgress) api.setSeriesEpisodeProgress({ seriesId: sId, season: sSeason, episode: sEp, totalDurationSec: dur, lastPositionSec: pos, hls: /m3u8|hls/i.test(urls[0] || "") });
+              }
+            } catch (e) {}
+          }
+          if (state === "error") { setMsg("N\u00e3o foi poss\u00edvel abrir este v\u00eddeo"); global.setTimeout(back, 2500); return; }
+          if (state === "ended" && series && p.onEnd) { try { p.onEnd(); return; } catch (e3) {} }
+          back();
+        };
+        var startP = (!series && id && api.getVodProgress) ? api.getVodProgress(id) : ((sOk && api.getSeriesEpisodeProgress) ? api.getSeriesEpisodeProgress(sId, sSeason, sEp) : null);
+        Promise.resolve(startP).then(function (pr) {
+          if (!alive) return;
+          var pos = Number(pr && pr.lastPositionSec) || 0, tot = Number(pr && pr.totalDurationSec) || 0;
+          if (pos < 15 || (tot > 0 && pos >= Math.max(tot * 0.95, tot - 60))) pos = 0;
+          try { global.IGCNative.playFull(JSON.stringify(urls), String(d.title || d.name || ""), String(pos * 1000), "0"); }
+          catch (e) { setMsg("Player nativo indispon\u00edvel"); }
+        }, function () {
+          try { global.IGCNative.playFull(JSON.stringify(urls), String(d.title || d.name || ""), "0", "0"); } catch (e) {}
+        });
+        return function () { alive = false; };
+      }, [srcKey]);
+      R.useEffect(function () { return function () { global.__igcFullEvent = null; try { global.IGCNative.stopFull(); } catch (e) {} }; }, []);
+      return box(h, msg);
+    };
+
+    /* ao vivo do modo normal e eventos: escolher o canal ja abre em tela cheia nativa; VOLTAR volta para a lista */
+    LiveC = function (p) {
+      var ch = p.selectedChannel || null;
+      var chId = ch && (ch.stream_id || ch.id || ch.name);
+      var ref = R.useRef(null);
+      var list = [], i, ext = p.extension ? "." + p.extension : "";
+      for (i = 0; i < (p.urls || []).length; i++) { var u = urlOf(p.urls[i]); if (u) list.push(/\.(ts|m3u8)(\?|$)/i.test(u) || !ext ? u : u + ext); }
+      var key = String(chId || "") + "|" + list.join(",");
+      R.useEffect(function () {
+        if (!chId || !list.length) return;
+        var alive = true, tm = 0;
+        if (p.isFullScreen) {
+          /* 2o OK no mesmo canal: tela cheia (continua o mesmo video da janelinha) */
+          global.__igcFullEvent = function () {
+            if (!alive) return;
+            try { if (p.onExitFullscreen) p.onExitFullscreen(); } catch (e) {}
+          };
+          try { global.IGCNative.playFull(JSON.stringify(list), String((ch && (ch.name || ch.title || ch.stream_name || ch.label)) || (function(){try{var f=global.document.querySelector(".channel-row.selected");return f?String(f.textContent||"").replace(/\s+/g," ").trim():""}catch(e){return ""}})()), "0", "1"); } catch (e) {}
+          return function () { alive = false; global.__igcFullEvent = null; };
+        }
+        /* 1o OK: toca na janelinha da direita */
+        var hls = /\.m3u8(\?|$)/i.test(list[0]) ? "m3u8" : "ts";
+        function place() {
+          tm = 0;
+          if (!alive) return;
+          var el = ref.current; if (!el || !el.getBoundingClientRect) return;
+          var r = el.getBoundingClientRect();
+          if (r.width < 4 || r.height < 4) { tm = global.setTimeout(place, 200); return; }
+          try { global.IGCNative.playRect(JSON.stringify(list), hls, String(r.left), String(r.top), String(r.width), String(r.height), String(global.innerWidth || global.document.documentElement.clientWidth)); } catch (e) {}
+        }
+        tm = global.setTimeout(place, 60);
+        function onRes() { if (!tm) tm = global.setTimeout(place, 150); }
+        global.addEventListener("resize", onRes);
+        return function () { alive = false; if (tm) global.clearTimeout(tm); global.removeEventListener("resize", onRes); };
+      }, [key, p.isFullScreen]);
+      R.useEffect(function () { return function () { try { global.IGCNative.stopFull(); } catch (e) {} try { global.IGCNative.stop(); } catch (e) {} }; }, []);
+      return h("div", { ref: ref, style: { width: "100%", height: "100%", minHeight: "20vh", background: "#000", color: "#bbb", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "2.2vh", textAlign: "center" } },
+        chId ? "Carregando..." : "Escolha um canal");
+    };
+    return true;
+  }
+
+  /* avisa o app nativo quando um campo de texto tem foco (ai as setas movem o cursor em vez de navegar) */
+  try {
+    if (global.IGCNative && global.IGCNative.typing) {
+      var isTxt = function (el) { var t = el && el.tagName; return t === "INPUT" || t === "TEXTAREA" || t === "SELECT" || !!(el && el.isContentEditable); };
+      global.document.addEventListener("focusin", function (e) { try { global.IGCNative.typing(isTxt(e.target)); } catch (x) {} }, true);
+      global.document.addEventListener("focusout", function () { global.setTimeout(function () { try { global.IGCNative.typing(isTxt(global.document.activeElement)); } catch (x) {} }, 0); }, true);
+    }
+  } catch (e) {}
+
+  /* Configuracoes > Player dos canais: "exo" (padrao) ou "web" (player do app). Filmes/series seguem no ExoPlayer. */
+  global.__igcLiveExo = function () { try { return global.localStorage.getItem("igc_live_player") !== "web"; } catch (e) { return true; } };
+
+  global.__igcVodNative = function (props) {
+    if (!VodC && !build()) return null;
+    return ENV.R.createElement(VodC, props);
+  };
+  global.__igcLiveNative = function (props) {
+    if (!LiveC && !build()) return null;
+    return ENV.R.createElement(LiveC, props);
   };
 })(window);
