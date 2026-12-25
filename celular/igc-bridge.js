@@ -1,19 +1,21 @@
-/* (compatibilidade com WebView antigo: so no app da box) */
+/* poly: so no app da TV Box */
 
 /* IGC debug: registro na tela (so com DEBUG:true no igc-config.js). Guarda as ultimas linhas mesmo se o app reiniciar. */
 (function (global) {
   var cfg = global.__IGC_CONFIG__ || {};
   /* liga/desliga pelo controle: aperte 0 sete vezes seguidas (em ate 4 s). Fica salvo ate desligar.
      (sete porque a senha de adultos e 0000) */
-  var zeros = [];
+  var zeros = [], infosDbg = [];
   global.addEventListener("keydown", function (e) {
-    var k = e.keyCode;
-    if (k !== 48 && k !== 96) return;
-    var now = new Date().getTime();
-    zeros.push(now);
-    while (zeros.length && now - zeros[0] > 4000) zeros.shift();
-    if (zeros.length >= 7) {
-      zeros = [];
+    var k = e.keyCode, isZero = k === 48 || k === 96;
+    /* controle sem numeros (ex.: TCL): botao INFO 7 vezes em 5 s tambem liga/desliga */
+    var isInfo = k === 457 || k === 458 || e.key === "Info";
+    if (!isZero && !isInfo) return;
+    var now = new Date().getTime(), lst = isZero ? zeros : infosDbg, win = isZero ? 4000 : 5000;
+    lst.push(now);
+    while (lst.length && now - lst[0] > win) lst.shift();
+    if (lst.length >= 7) {
+      zeros = []; infosDbg.length = 0;
       try {
         var on = global.localStorage.getItem("igc_dbg_on") === "1";
         if (on) global.localStorage.removeItem("igc_dbg_on"); else { global.localStorage.setItem("igc_dbg_on", "1"); global.localStorage.removeItem("igc_dbg"); global.localStorage.setItem("igc_dbg_start", "1"); }
@@ -2101,6 +2103,82 @@
   };
 })(window);
 
+/* Jogos de hoje: um cartao por jogo; ao apertar OK num jogo com varias transmissoes abre esta lista */
+(function (global) {
+  var open = null;
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  global.__igcPickChannel = function (item, list, currentId, cb) {
+    if (open) return;
+    var doc = global.document, t0 = Date.now();
+    var sel = 0, i;
+    for (i = 0; i < list.length; i++) if (currentId != null && Number(list[i].id) === Number(currentId)) sel = i;
+    var ov = doc.createElement("div");
+    ov.className = "igc-pick";
+    /* no app da box o video da janelinha fica por cima da pagina: a lista vai para a esquerda, sobre a coluna dos jogos */
+    var nativeBox = !!(global.IGCNative && global.IGCNative.playRect);
+    ov.style.cssText = "position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483000;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:" + (nativeBox ? "flex-start;padding-left:2vw" : "center");
+    var title = item && item.home ? esc(item.home) + " x " + esc(item.away || "") : "Transmiss\u00f5es";
+    var sub = item && (item.timeTopRight || item.kick) ? esc(item.timeTopRight || item.kick) + (item.league ? " \u2022 " + esc(item.league) : "") : "";
+    var html = '<div style="background:#16171c;border:2px solid #93010b;border-radius:14px;width:' + (nativeBox ? "44vw" : "min(640px,86vw)") + ';max-height:78vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.6);font-family:inherit">' +
+      '<div style="padding:16px 20px 6px;color:#fff;font-size:22px;font-weight:700">' + title + '</div>' +
+      '<div style="padding:0 20px 10px;color:#aaa;font-size:15px">' + (sub ? sub + " \u2022 " : "") + list.length + ' transmiss\u00f5es \u2022 OK assiste, VOLTAR fecha</div>' +
+      '<div class="igc-pick-list" style="overflow:auto;padding:4px 12px 14px">';
+    for (i = 0; i < list.length; i++) {
+      html += '<div class="igc-pick-it" data-i="' + i + '" style="display:flex;align-items:center;margin:4px 0;padding:12px 14px;border-radius:10px;color:#fff;font-size:18px;cursor:pointer;border:2px solid transparent">' +
+        '<span style="min-width:28px;margin-right:6px;color:#f33;font-weight:700">' + (currentId != null && Number(list[i].id) === Number(currentId) ? "\u25b6" : "") + '</span>' +
+        '<span style="font-weight:600;white-space:nowrap;margin-right:12px">Transmiss\u00e3o ' + (i + 1) + '</span>' +
+        '<span style="color:#bbb;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(list[i].name) + '</span></div>';
+    }
+    html += "</div></div>";
+    ov.innerHTML = html;
+    (doc.body || doc.documentElement).appendChild(ov);
+    var items = ov.querySelectorAll(".igc-pick-it"), box = ov.querySelector(".igc-pick-list");
+    function paint() {
+      for (var k = 0; k < items.length; k++) {
+        var on = k === sel;
+        items[k].style.background = on ? "linear-gradient(90deg,#6e0108,#93010b 72%,#b8101c)" : "rgba(255,255,255,.05)";
+        items[k].style.borderColor = on ? "#fff" : "transparent";
+      }
+      var it = items[sel];
+      if (it && box) {
+        var top = it.offsetTop, bot = top + it.offsetHeight;
+        if (top < box.scrollTop) box.scrollTop = top - 8;
+        else if (bot > box.scrollTop + box.clientHeight) box.scrollTop = bot - box.clientHeight + 8;
+      }
+    }
+    function close() {
+      global.removeEventListener("keydown", onKey, true);
+      global.removeEventListener("keyup", onUp, true);
+      if (ov.parentNode) ov.parentNode.removeChild(ov);
+      open = null;
+    }
+    function choose(k) { var ch = list[k]; close(); if (ch) { try { cb(ch.id); } catch (e) {} } }
+    function stop(e) { e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation(); }
+    function onUp(e) { stop(e); }
+    function onKey(e) {
+      var k = e.keyCode || e.which || 0, key = String(e.key || "");
+      stop(e);
+      if (k === 38) { sel = (sel - 1 + list.length) % list.length; paint(); }
+      else if (k === 40) { sel = (sel + 1) % list.length; paint(); }
+      else if (k === 33 || k === 37) { sel = Math.max(0, sel - 5); paint(); }
+      else if (k === 34 || k === 39) { sel = Math.min(list.length - 1, sel + 5); paint(); }
+      else if (k === 13) { if (!e.repeat && Date.now() - t0 > 350) choose(sel); }
+      else if (k === 27 || k === 8 || k === 10009 || k === 461 || key === "GoBack" || key === "XF86Back" || key === "BrowserBack" || key === "Back") close();
+    }
+    for (i = 0; i < items.length; i++) {
+      (function (k) {
+        items[k].addEventListener("click", function (e) { e.stopPropagation(); choose(k); });
+        items[k].addEventListener("mouseenter", function () { sel = k; paint(); });
+      })(i);
+    }
+    ov.addEventListener("click", function (e) { if (e.target === ov) close(); });
+    global.addEventListener("keydown", onKey, true);
+    global.addEventListener("keyup", onUp, true);
+    open = { close: close };
+    paint();
+  };
+})(window);
+
 /* ===== IGC Lite (aparelhos lentos) + Diagnostico de video — ES5 ===== */
 (function (global) {
   "use strict";
@@ -2869,10 +2947,13 @@
             var rows = [];
             var src = Array.isArray(res.epg_listings) ? res.epg_listings : [];
             for (var i = 0; i < src.length; i++) { var m = env.epgMap(src[i]); if (m) rows.push(m); }
-            rows.sort(function (a, b) { return new Date(a.start) - new Date(b.start); });
+            var tms = function (r, ts, str) { var v = Number(r[ts]); if (v > 0) return v * 1000; var d = new Date(String(r[str] || "").replace(" ", "T")).getTime(); return d > 0 ? d : 0; };
+            for (i = 0; i < rows.length; i++) { rows[i]._s = tms(rows[i], "start_timestamp", "start"); rows[i]._e = tms(rows[i], "stop_timestamp", "end"); }
+            rows.sort(function (a, b) { return a._s - b._s; });
             var now = new Date().getTime(), idx = -1, i2;
-            for (i2 = 0; i2 < rows.length; i2++) { if (rows[i2].now_playing === 1) { idx = i2; break; } }
-            if (idx < 0) for (i2 = 0; i2 < rows.length; i2++) { if (now < new Date(rows[i2].end).getTime()) { idx = i2; break; } }
+            for (i2 = 0; i2 < rows.length; i2++) { if (rows[i2]._s <= now && now < rows[i2]._e) { idx = i2; break; } }
+            if (idx < 0) for (i2 = 0; i2 < rows.length; i2++) { if (rows[i2].now_playing === 1) { idx = i2; break; } }
+            if (idx < 0) for (i2 = 0; i2 < rows.length; i2++) { if (now < rows[i2]._e) { idx = i2; break; } }
             if (idx < 0) return;
             setEpg({ now: rows[idx].title, next: rows[idx + 1] ? rows[idx + 1].title : "" });
           }).catch(function () {});
@@ -3361,6 +3442,64 @@
   };
 })(window);
 
+/* Tela de carregamento do player web (P2P): fundo escuro, logo IGC Media e barrinha animada.
+   Tambem tira o "play" cinza gigante que o WebView do Android mostra no video sem imagem. */
+(function (global) {
+  try {
+    var doc = global.document; if (!doc) return;
+    var BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    var LOGO = "assets/logo-B2i-VKI5.png";
+    var css = doc.createElement("style");
+    css.textContent =
+      ".igc-vload{position:absolute;background:#0d0d10;display:none;pointer-events:none;overflow:hidden}" +
+      ".igc-vload.on{display:block}" +
+      ".igc-vload img{position:absolute;left:50%;top:40%;width:34%;max-width:520px;-webkit-transform:translate(-50%,-50%);transform:translate(-50%,-50%)}" +
+      ".igc-vload .igc-vbar{position:absolute;left:50%;top:64%;width:22%;height:6px;margin-left:-11%;border-radius:3px;background:rgba(255,255,255,.15);overflow:hidden}" +
+      ".igc-vload .igc-vbar i{position:absolute;top:0;left:-40%;width:40%;height:100%;border-radius:3px;background:#d0101c;-webkit-animation:igcvb 1.2s ease-in-out infinite;animation:igcvb 1.2s ease-in-out infinite}" +
+      ".igc-vload .igc-vtx{position:absolute;left:0;right:0;top:69%;text-align:center;color:#bbb;font:600 18px sans-serif}" +
+      "@-webkit-keyframes igcvb{0%{left:-40%}100%{left:100%}}@keyframes igcvb{0%{left:-40%}100%{left:100%}}";
+    (doc.head || doc.documentElement).appendChild(css);
+
+    function big(v) {
+      var w = global.innerWidth || doc.documentElement.clientWidth, h = global.innerHeight || doc.documentElement.clientHeight;
+      return v.offsetWidth >= w * 0.6 && v.offsetHeight >= h * 0.5;
+    }
+    function cover(v) {
+      var o = v.__igcLoad;
+      if (!o) {
+        o = doc.createElement("div"); o.className = "igc-vload";
+        o.innerHTML = '<img src="' + LOGO + '" alt=""><div class="igc-vbar"><i></i></div><div class="igc-vtx">Carregando canal...</div>';
+        v.__igcLoad = o;
+      }
+      if (o.parentNode !== v.parentNode || o.previousSibling !== v) { try { v.parentNode.insertBefore(o, v.nextSibling); } catch (e) { return null; } }
+      o.style.left = v.offsetLeft + "px"; o.style.top = v.offsetTop + "px";
+      o.style.width = v.offsetWidth + "px"; o.style.height = v.offsetHeight + "px";
+      var z = (global.getComputedStyle && global.getComputedStyle(v).zIndex) || "auto";
+      o.style.zIndex = z === "auto" ? "" : z;
+      return o;
+    }
+    function show(v) { if (!v.parentNode || !big(v)) return; var o = cover(v); if (o) o.className = "igc-vload on"; v.__igcShown = 1; }
+    function hide(v) { var o = v.__igcLoad; if (o) o.className = "igc-vload"; v.__igcShown = 0; }
+    function hook(v) {
+      if (v.__igcHooked) return; v.__igcHooked = 1;
+      try { if (!v.getAttribute("poster")) v.setAttribute("poster", BLANK); } catch (e) {}
+      var on = function () { show(v); }, off = function () { hide(v); };
+      v.addEventListener("loadstart", on); v.addEventListener("emptied", on);
+      v.addEventListener("playing", off); v.addEventListener("error", off);
+      v.addEventListener("timeupdate", function () { if (v.__igcShown && v.currentTime > 0 && !v.paused && v.readyState >= 3) hide(v); });
+      if (v.readyState < 2 && (v.currentSrc || v.src)) show(v);
+    }
+    function scan() {
+      var vs = doc.getElementsByTagName("video"), i;
+      for (i = 0; i < vs.length; i++) {
+        hook(vs[i]);
+        if (vs[i].__igcShown) { if (!vs[i].parentNode || !big(vs[i])) hide(vs[i]); else cover(vs[i]); }
+      }
+    }
+    global.setInterval(scan, 400);
+  } catch (e) {}
+})(typeof window !== "undefined" ? window : this);
+
 /* IGC: player nativo (ExoPlayer) em tela cheia para filmes, series, ao vivo do modo normal e eventos.
    So age no app Android com ExoPlayer (window.IGCNative.playFull). Nos outros aparelhos nao faz nada. */
 (function (global) {
@@ -3413,14 +3552,35 @@
       var api = E.favHook() || {};
       var nav = E.nav ? E.nav() : null;
       var st = R.useState("Abrindo player..."), msg = st[0], setMsg = st[1];
-      var started = R.useRef(false);
+      var started = R.useRef("");
+      var pRef = R.useRef(p); pRef.current = p;
+      var nxS = R.useState(null), nx = nxS[0], setNx = nxS[1];
+      var nxFoc = R.useState(0), foc = nxFoc[0], setFoc = nxFoc[1];
+      /* proximo episodio pela lista da serie (mesma ordem do player do app: temporadas em ordem, episodios na ordem da lista) */
+      function nextEp() {
+        var op = null; try { op = pRef.current.overlayProps ? pRef.current.overlayProps(null, {}) : null; } catch (e) {}
+        if (!op || !op.episodes || op.currentEpisodeId == null) return null;
+        var eps = op.episodes, flat = [], keys = [], k, j;
+        if (Object.prototype.toString.call(eps) === "[object Array]") { for (j = 0; j < eps.length; j++) flat.push({ s: eps[j] && eps[j].season, e: eps[j] }); }
+        else {
+          for (k in eps) if (Object.prototype.hasOwnProperty.call(eps, k)) keys.push(k);
+          keys.sort(function (a, b) { return Number(a) - Number(b); });
+          for (j = 0; j < keys.length; j++) { var arr = eps[keys[j]] || [], q; for (q = 0; q < arr.length; q++) flat.push({ s: keys[j], e: arr[q] }); }
+        }
+        for (j = 0; j < flat.length; j++) if (flat[j].e && String(flat[j].e.id) === String(op.currentEpisodeId)) {
+          var n = flat[j + 1]; if (!n || !n.e) return null;
+          return { season: n.e.season != null ? n.e.season : n.s, id: n.e.id, num: n.e.episode_num != null ? n.e.episode_num : (n.e.episode_number != null ? n.e.episode_number : ""), title: String(n.e.title || n.e.name || ""), sel: op.onSelectEpisode };
+        }
+        return null;
+      }
       var urls = [], i;
       for (i = 0; i < (p.sources || []).length; i++) { var u0 = urlOf(p.sources[i]); if (u0) urls.push(u0); }
       var srcKey = urls.join(",");
       R.useEffect(function () {
         /* a lista de enderecos chega um instante depois: espera ela e abre uma vez so */
-        if (!urls.length || started.current) return;
-        started.current = true;
+        if (!urls.length || started.current === srcKey) return;
+        started.current = srcKey;
+        setNx(null);
         var alive = true, d = p.details || {}, id = d.id || d.stream_id || d.episodeId;
         /* episodio de serie: o app nao muda o endereco da pagina, entao reconhece pelos dados/endereco do video */
         var series = isSeriesRoute() || !!d.serie || /\/series(hls)?\//i.test(urls[0] || "");
@@ -3450,7 +3610,11 @@
             } catch (e) {}
           }
           if (state === "error") { setMsg("N\u00e3o foi poss\u00edvel abrir este v\u00eddeo"); global.setTimeout(back, 2500); return; }
-          if (state === "ended" && series && p.onEnd) { try { p.onEnd(); return; } catch (e3) {} }
+          if (state === "ended" && series) {
+            var ne = nextEp();
+            if (ne && ne.sel) { setFoc(0); setNx({ ep: ne, left: 10 }); return; }
+            if (p.onEnd) { try { p.onEnd(); return; } catch (e3) {} }
+          }
           back();
         };
         var startP = (!series && id && api.getVodProgress) ? api.getVodProgress(id) : ((sOk && api.getSeriesEpisodeProgress) ? api.getSeriesEpisodeProgress(sId, sSeason, sEp) : null);
@@ -3466,6 +3630,53 @@
         return function () { alive = false; };
       }, [srcKey]);
       R.useEffect(function () { return function () { global.__igcFullEvent = null; try { global.IGCNative.stopFull(); } catch (e) {} }; }, []);
+      /* contagem do proximo episodio: 10 s e abre sozinho; OK = escolhido, VOLTAR = cancela */
+      function goNext() {
+        var cur = nx; if (!cur) return;
+        setNx(null); setMsg("Abrindo pr\u00f3ximo epis\u00f3dio...");
+        try { cur.ep.sel({ season: cur.ep.season, id: cur.ep.id }); } catch (e) { try { global.history.back(); } catch (e2) {} }
+      }
+      function cancelNext() { setNx(null); try { var nv = E.nav ? E.nav() : null; if (nv) nv(-1); else global.history.back(); } catch (e) { try { global.history.back(); } catch (e2) {} } }
+      var goRef = R.useRef(null), cancelRef = R.useRef(null), focRef = R.useRef(0);
+      goRef.current = goNext; cancelRef.current = cancelNext; focRef.current = foc;
+      R.useEffect(function () {
+        if (!nx) return;
+        var t = global.setTimeout(function () { if (nx.left <= 1) goRef.current(); else setNx({ ep: nx.ep, left: nx.left - 1 }); }, 1000);
+        return function () { global.clearTimeout(t); };
+      }, [nx]);
+      var on = !!nx;
+      R.useEffect(function () {
+        if (!on) return;
+        function kd(ev) {
+          var c = ev.keyCode || ev.which, k = ev.key || "";
+          var isBack = c === 8 || c === 27 || c === 461 || c === 10009 || k === "Escape" || k === "Backspace" || k === "GoBack" || k === "BrowserBack";
+          var isOk = c === 13 || c === 23 || k === "Enter";
+          var isLR = c === 37 || c === 39 || c === 38 || c === 40;
+          if (!isBack && !isOk && !isLR) return;
+          try { ev.preventDefault(); ev.stopPropagation(); if (ev.stopImmediatePropagation) ev.stopImmediatePropagation(); } catch (e) {}
+          if (ev.type !== "keydown") return;
+          if (isBack) cancelRef.current();
+          else if (isOk) { if (focRef.current === 0) goRef.current(); else cancelRef.current(); }
+          else setFoc(focRef.current === 0 ? 1 : 0);
+        }
+        global.addEventListener("keydown", kd, true); global.addEventListener("keyup", kd, true);
+        return function () { global.removeEventListener("keydown", kd, true); global.removeEventListener("keyup", kd, true); };
+      }, [on]);
+      if (nx) {
+        var dd = p.details || {}, sv2 = dd.serie || {}, bg = sv2.backdrop || sv2.cover || "", lg = sv2.logo || "";
+        var btn = function (i, label, fn) {
+          return h("div", { key: i, onClick: fn, style: { display: "inline-block", margin: "0 1.2vw", padding: "1.4vh 2.6vw", borderRadius: "1vh", fontSize: "2.8vh", fontWeight: 700, cursor: "pointer",
+            background: foc === i ? "#d0101c" : "rgba(255,255,255,.12)", color: "#fff", border: foc === i ? "0.3vh solid #fff" : "0.3vh solid transparent" } }, label);
+        };
+        return h("div", { style: { position: "fixed", left: 0, top: 0, right: 0, bottom: 0, zIndex: 6, background: "#0d0d10", color: "#fff", textAlign: "center", overflow: "hidden" } },
+          bg ? h("div", { style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, backgroundImage: "url(" + bg + ")", backgroundSize: "cover", backgroundPosition: "center", opacity: 0.25 } }) : null,
+          h("div", { style: { position: "absolute", left: 0, right: 0, top: "50%", WebkitTransform: "translateY(-50%)", transform: "translateY(-50%)" } },
+            lg ? h("img", { src: lg, alt: "", style: { maxHeight: "16vh", maxWidth: "40vw", marginBottom: "3vh" } }) : null,
+            h("div", { style: { fontSize: "2.6vh", color: "#d6404b", fontWeight: 700, letterSpacing: "0.2vh" } }, "PR\u00d3XIMO EPIS\u00d3DIO"),
+            h("div", { style: { fontSize: "4.4vh", fontWeight: 800, margin: "1.2vh 6vw" } }, "T" + nx.ep.season + " \u2022 Epis\u00f3dio " + nx.ep.num + (nx.ep.title && !/^epis/i.test(nx.ep.title) ? " - " + nx.ep.title : "")),
+            h("div", { style: { fontSize: "2.8vh", color: "#bbb", marginBottom: "4vh" } }, "Come\u00e7a em " + nx.left + " s"),
+            h("div", null, btn(0, "\u25b6  Assistir agora", goNext), btn(1, "Cancelar", cancelNext))));
+      }
       return box(h, msg);
     };
 
@@ -3487,6 +3698,43 @@
             try { if (p.onExitFullscreen) p.onExitFullscreen(); } catch (e) {}
           };
           try { global.IGCNative.playFull(JSON.stringify(list), String((ch && (ch.name || ch.title || ch.stream_name || ch.label)) || (function(){try{var f=global.document.querySelector(".channel-row.selected");return f?String(f.textContent||"").replace(/\s+/g," ").trim():""}catch(e){return ""}})()), "0", "1"); } catch (e) {}
+          /* faixa do canal na tela cheia (igual a do Modo Simplificado): numero, programa agora e depois */
+          try {
+            var envE = getEnv(), sid = ch && (ch.stream_id || ch.id), num = ch && (ch.num || ch.number || "");
+            var icon = ch && (ch.stream_icon || ch.logo || ch.image || ch.icon || "");
+            var sendInfo = function (epgLine, ex) {
+              ex = ex || {};
+              try {
+                if (global.IGCNative.setLiveInfo) global.IGCNative.setLiveInfo(JSON.stringify({
+                  num: String(num || ""), epg: epgLine || "", icon: String(icon || ""),
+                  now: ex.now || "", next: ex.next || "", start: ex.start || 0, end: ex.end || 0
+                }));
+              } catch (e) {}
+            };
+            sendInfo("");
+            if (envE && envE.epgFetch && sid != null) {
+              var dl = function (m) { try { if (global.__igcDbgLog) global.__igcDbgLog(["HUD_EPG", m]); } catch (e) {} };
+              dl({ pedido: String(sid) });
+              envE.epgFetch(sid).then(function (res) {
+                if (!res) { dl({ resposta: "vazia" }); return; }
+                var rows = [], src = Array.isArray(res.epg_listings) ? res.epg_listings : [], k2;
+                for (k2 = 0; k2 < src.length; k2++) { var mm = envE.epgMap(src[k2]); if (mm) rows.push(mm); }
+                /* horarios pelos timestamps (segundos): o WebView antigo nao entende "2026-12-24 11:00:00" */
+                var tms = function (r, ts, str) { var v = Number(r[ts]); if (v > 0) return v * 1000; var d = new Date(String(r[str] || "").replace(" ", "T")).getTime(); return d > 0 ? d : 0; };
+                for (k2 = 0; k2 < rows.length; k2++) { rows[k2]._s = tms(rows[k2], "start_timestamp", "start"); rows[k2]._e = tms(rows[k2], "stop_timestamp", "end"); }
+                rows.sort(function (a, b) { return a._s - b._s; });
+                var nowT = new Date().getTime(), ix = -1;
+                for (k2 = 0; k2 < rows.length; k2++) if (rows[k2]._s <= nowT && nowT < rows[k2]._e) { ix = k2; break; }
+                if (ix < 0) for (k2 = 0; k2 < rows.length; k2++) if (rows[k2].now_playing === 1) { ix = k2; break; }
+                if (ix < 0) for (k2 = 0; k2 < rows.length; k2++) if (nowT < rows[k2]._e) { ix = k2; break; }
+                try { if (global.__igcDbgLog) global.__igcDbgLog(["HUD_EPG", { linhas: rows.length, atual: ix >= 0 ? rows[ix].title : "-" }]); } catch (e) {}
+                if (ix >= 0) sendInfo("Agora: " + rows[ix].title + (rows[ix + 1] ? "   \u2022   Depois: " + rows[ix + 1].title : ""), {
+                  now: rows[ix].title, next: rows[ix + 1] ? rows[ix + 1].title : "",
+                  start: rows[ix]._s || 0, end: rows[ix]._e || 0
+                });
+              }).catch(function (er) { dl({ erro: String((er && er.message) || er) }); });
+            }
+          } catch (e) {}
           return function () { alive = false; global.__igcFullEvent = null; };
         }
         /* 1o OK: toca na janelinha da direita */
