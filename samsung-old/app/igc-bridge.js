@@ -176,6 +176,19 @@
 })(window);
 
 (function (global) {
+  /* busca: o mesmo titulo (mesmo id) vindo de varias categorias aparecia repetido com a mesma chave de foco,
+     e esses cartoes ficavam impossiveis de selecionar. Mantem um de cada (versoes diferentes tem ids diferentes). */
+  global.__igcUniq = function (arr) {
+    if (!arr || !arr.length) return arr || [];
+    var seen = {}, out = [], i;
+    for (i = 0; i < arr.length; i++) {
+      var x = arr[i], it = x && x.it ? x.it : x, k = it ? String(it._type) + "-" + String(it.id) : "";
+      if (k && seen[k]) continue;
+      seen[k] = 1; out.push(x);
+    }
+    return out;
+  };
+
   "use strict";
 
   var PLACEHOLDER_URL = "https://SEU-DOMINIO.COM/igcib";
