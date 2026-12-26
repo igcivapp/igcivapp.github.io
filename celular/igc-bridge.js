@@ -79,7 +79,7 @@
   ["loadstart", "loadedmetadata", "playing", "waiting", "error", "emptied", "resize", "ended", "stalled"].forEach(function (n) {
     global.document.addEventListener(n, function (e) {
       var v = e.target; if (!v || v.tagName !== "VIDEO") return;
-      var src = String(v.currentSrc || v.src || "").replace(/^blob:.*/, "blob").slice(-40);
+      var src = String(v.currentSrc || v.src || "").replace(/^blob:.*/, "blob").replace(/^(https?:\/\/[^\/]+\/(?:(?:live|movie|series)\/)?)[^\/]+\/[^\/]+\//, "$1***/***/").slice(-40);
       log("video " + n + " " + v.videoWidth + "x" + v.videoHeight + (v.error ? " err=" + v.error.code : "") + " " + src);
     }, true);
   });
@@ -120,13 +120,14 @@
   setInterval(draw, 2000);
   /* manda o log para o painel (guia "Logs (debug)") a cada 10 s enquanto o debug estiver ligado */
   var nativeLast = "", busy = false;
+  try { nativeLast = global.localStorage.getItem("igc_dbg_nat") || ""; } catch (e) {}   /* nao manda de novo o que ja foi */
   function nativeNew() {
     try {
       if (!global.IGCNative || !global.IGCNative.logTail) return [];
       var arr = String(global.IGCNative.logTail("60") || "").split("\n"), out = [], i, at = -1;
       if (nativeLast) for (i = arr.length - 1; i >= 0; i--) if (arr[i] === nativeLast) { at = i; break; }
       for (i = at + 1; i < arr.length; i++) if (arr[i]) out.push("NATIVO " + arr[i]);
-      if (arr.length && arr[arr.length - 1]) nativeLast = arr[arr.length - 1];
+      if (arr.length && arr[arr.length - 1]) { nativeLast = arr[arr.length - 1]; try { global.localStorage.setItem("igc_dbg_nat", nativeLast); } catch (e) {} }
       return out;
     } catch (e) { return []; }
   }
@@ -511,11 +512,24 @@
     } catch (e) {}
     return "off";
   }
+  /* servidores que so respondem pelo nome (hospedagem compartilhada / CDN): pelo IP mandam para outro site.
+     Descoberto na primeira consulta; dai em diante esse servidor usa sempre o nome, na API e no video. */
+  var DNS_NOIP_KEY = "igc_dns_noip", dnsNoIp = null, dnsIpOk = {};
+  function dnsNoIpMap() {
+    if (!dnsNoIp) { try { dnsNoIp = JSON.parse(global.localStorage.getItem(DNS_NOIP_KEY) || "{}") || {}; } catch (e) { dnsNoIp = {}; } }
+    return dnsNoIp;
+  }
+  function dnsMarkNoIp(host, why) {
+    dnsNoIpMap()[host] = 1;
+    try { global.localStorage.setItem(DNS_NOIP_KEY, JSON.stringify(dnsNoIp)); } catch (e) {}
+    try { if (global.__igcDbgLog) global.__igcDbgLog(["DNS_PUBLICO", { servidor: host, por_ip: why, agora: "usa o nome" }]); } catch (e) {}
+  }
   function dnsParse(url) {
     var m = /^http:\/\/([^\/:?#]+)(:\d+)?([\/?#].*)?$/i.exec(String(url || ""));
     if (!m) return null;
     var host = m[1];
     if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.indexOf("[") !== -1) return null;
+    if (dnsNoIpMap()[host.toLowerCase()]) return null;
     return { host: host.toLowerCase(), port: m[2] || "", rest: m[3] || "" };
   }
   function dnsLookup(host) {
@@ -584,7 +598,8 @@
       if (mode && DNS_PROVIDERS[mode]) global.localStorage.setItem("igc_dns", mode);
       else global.localStorage.removeItem("igc_dns");
     } catch (e) {}
-    dnsCache = {};
+    dnsCache = {}; dnsNoIp = {}; dnsIpOk = {};
+    try { global.localStorage.removeItem(DNS_NOIP_KEY); } catch (e) {}
     dnsWarm();
   }
   /* troca o nome pelo IP e mantém o endereço original logo depois (reserva) */
@@ -709,6 +724,26 @@
   }
 
   function fetchXtream(targetUrl, directFetchFn) {
+    var dX = function (ev, d) { try { if (global.__igcDbgLog) global.__igcDbgLog([ev, d]); } catch (e) {} };
+    var uX = String(targetUrl || ""), hX = (uX.match(/^(https?):\/\/([^\/?#]+)/) || []), aX = (uX.match(/action=([^&]*)/) || [])[1] || "login", tX = Date.now();
+    dX("XT_REQ", { host: (hX[1] || "?") + "://" + (hX[2] || "?"), acao: aX });
+    var pX;
+    try { pX = fetchXtream0(targetUrl, directFetchFn); } catch (ex) { dX("XT_EXC", { acao: aX, erro: String((ex && ex.message) || ex).slice(0, 90) }); throw ex; }
+    return pX.then(function (r) {
+      dX("XT_FIM", { acao: aX, status: r ? r.status : "-", ok: !!(r && r.ok), ms: Date.now() - tX, ultimo_erro: lastXtreamError || "" });
+      if (aX === "login" && r && r.clone) {
+        try { r.clone().text().then(function (t) {
+          var j = null; try { j = JSON.parse(String(t).replace(/^\uFEFF/, "").trim()); } catch (e) {}
+          var ui = j && j.user_info;
+          dX("XT_LOGIN", j ? { auth: ui ? JSON.stringify(ui.auth) : "sem user_info", status: ui ? ui.status : "-", chaves: Object.keys(j).join("/").slice(0, 40) } : { json: "invalido", inicio: String(t).slice(0, 50) });
+        }, function () {}); } catch (e) {}
+      }
+      return r;
+    }, function (er) {
+      dX("XT_FIM", { acao: aX, erro: String((er && er.message) || er).slice(0, 80), ms: Date.now() - tX, ultimo_erro: lastXtreamError || "" }); throw er;
+    });
+  }
+  function fetchXtream0(targetUrl, directFetchFn) {
     var origUrl = String(targetUrl || "");
     var fixedUrl = withIboParams(origUrl);
     if (fixedUrl !== origUrl) {
@@ -744,7 +779,26 @@
     }, function (e) { if (timer) clearTimeout(timer); throw e; });
   }
 
+  /* debug: resumo da resposta de serie (para achar "Serie nao encontrada" em servidores com formato diferente) */
   function fetchXtreamRaw(targetUrl, directFetchFn) {
+    var u0 = String(targetUrl || "");
+    var p = fetchXtreamRaw0(targetUrl, directFetchFn);
+    if (u0.indexOf("get_series_info") === -1 || !global.__igcDbgLog) return p;
+    return p.then(function (res) {
+      try {
+        var sid = (u0.match(/series_id=([^&]*)/) || [])[1] || "?";
+        res.clone().text().then(function (t) {
+          var d = {}; try { d = JSON.parse(t); } catch (e) { global.__igcDbgLog(["SERIE_RESP", { id: sid, status: res.status, json: "invalido", inicio: String(t).slice(0, 60) }]); return; }
+          var ep = d && d.episodes, tipo = Object.prototype.toString.call(ep).slice(8, -1), nt = 0, ne = 0, k;
+          if (tipo === "Array") { ne = ep.length; } else if (ep && typeof ep === "object") { for (k in ep) if (ep.hasOwnProperty(k)) { nt++; ne += (ep[k] && ep[k].length) || 0; } }
+          global.__igcDbgLog(["SERIE_RESP", { id: sid, status: res.status, info: !!(d && d.info && (d.info.name || d.info.title)), seasons: (d && d.seasons && d.seasons.length) || 0, episodios_tipo: tipo, temporadas_com_ep: nt, episodios: ne, chaves: Object.keys(d || {}).join("/").slice(0, 40) }]);
+        }, function () {});
+      } catch (e) {}
+      return res;
+    }, function (err) { try { global.__igcDbgLog(["SERIE_RESP", { erro: String((err && err.message) || err) }]); } catch (e) {} throw err; });
+  }
+
+  function fetchXtreamRaw0(targetUrl, directFetchFn) {
     var url = String(targetUrl || "");
     var isPlayerApi = url.indexOf("/player_api.php") !== -1;
 
@@ -765,11 +819,24 @@
         return dnsPrepareUrl(origUrl).then(function () {
           var ipUrl = dnsRewriteSync(origUrl, false);
           if (ipUrl === origUrl) return fetchXtreamRawNoDns(origUrl, directFetchFn);
+          var hostN = dnsParse(origUrl).host;
+          var byName = function (why) {
+            return fetchXtreamRawNoDns(origUrl, directFetchFn).then(function (r2) {
+              if (r2 && r2.ok) dnsMarkNoIp(hostN, why);   /* pelo nome funcionou e pelo IP nao */
+              return r2;
+            });
+          };
           return directWithTimeout(ipUrl, 7000).then(function (res) {
-            if (res && res.ok) return res;
-            return fetchXtreamRawNoDns(origUrl, directFetchFn);
-          }, function () {
-            return fetchXtreamRawNoDns(origUrl, directFetchFn);
+            if (!res || !res.ok) return byName("HTTP " + (res && res.status));
+            if (dnsIpOk[hostN]) return res;
+            /* so na primeira resposta (o login, pequena): confere se veio JSON e nao a pagina de outro site */
+            return res.text().then(function (t) {
+              if (!/^\uFEFF?\s*[\[{]/.test(t)) return byName("nao e JSON");
+              dnsIpOk[hostN] = 1;
+              return buildResponseLike(res.status, t);
+            });
+          }, function (e) {
+            return byName("erro " + String((e && e.message) || e).slice(0, 40));
           });
         });
       }
@@ -782,13 +849,20 @@
      se o direto nao responder em 4 s pede tambem pelo painel e usa o que chegar primeiro. So para player_api (nunca video). */
   function raceDirectPanel(url, directFetchFn) {
     if (!getPanelUrl() || url.indexOf("/player_api.php") === -1 || isHttpsPage()) {
+      var t1 = Date.now(), host1 = (url.match(/^https?:\/\/([^\/?#]+)/) || [])[1] || "?";
+      var dl1 = function (d) { try { if (global.__igcDbgLog) global.__igcDbgLog(["XT_HTTPS", d]); } catch (e) {} };
+      var viaFb = function (motivo) {
+        return fetchXtreamViaFallbacks(url, directFetchFn).then(function (r2) {
+          dl1({ host: host1, direto: motivo, alternativo: r2 ? ("HTTP " + r2.status) : "-", ms: Date.now() - t1 }); return r2;
+        }, function (e2) { dl1({ host: host1, direto: motivo, alternativo: "erro " + String((e2 && e2.message) || e2).slice(0, 60), ms: Date.now() - t1 }); throw e2; });
+      };
       return directWithTimeout(url, 7000).then(function (res) {
-        if (res && res.ok) return res;
+        if (res && res.ok) { dl1({ host: host1, direto: "ok", ms: Date.now() - t1 }); return res; }
         setLastXtreamError("Direto HTTP " + (res && res.status));
-        return fetchXtreamViaFallbacks(url, directFetchFn);
+        return viaFb("HTTP " + (res && res.status));
       }, function (err) {
         setLastXtreamError("Direto erro: " + ((err && err.message) || "falha") + " (tentando proxy)");
-        return fetchXtreamViaFallbacks(url, directFetchFn);
+        return viaFb("erro " + String((err && err.message) || "falha").slice(0, 50));
       });
     }
     return new Promise(function (resolve, reject) {
@@ -1028,12 +1102,18 @@
     var mac = getMac();
     var payload = assign({ action: action, mac: mac }, extraPayload || {});
     return requestJson("POST", panelUrl + "/api/msx.php", payload, cfg.REQUEST_TIMEOUT_MS || 10000)
-      .then(function (res) { return res.data || {}; });
+      .then(function (res) { return res.data || {}; }, function (err) {
+        try { if (global.__igcDbgLog) global.__igcDbgLog(["PAINEL_ERRO", { acao: action, erro: String((err && err.message) || err).slice(0, 80) }]); } catch (e) {}
+        throw err;
+      });
   }
 
+  function dbgA(ev, d) { try { if (global.__igcDbgLog) global.__igcDbgLog([ev, d]); } catch (e) {} }
   function authenticateByMac(defaultValidateFn) {
     var mac = getMac();
+    dbgA("AUTH_PAINEL", { mac: mac });
     return callPanel("auth").then(function (resp) {
+      dbgA("AUTH_RESP", { ok: !!(resp && resp.ok), modo: (resp && resp.mode) || "-", registrado: !!(resp && resp.registered), bloqueado: !!(resp && resp.blocked), msg: (resp && (resp.message || resp.error)) || "" });
       if (resp && resp.device_key) {
         setDeviceKey(resp.device_key);
       }
@@ -1449,34 +1529,8 @@
         slideSeries.push(sItem);
       }
 
-      var liveCats = readCachedCategories("live");
-      var jogosCat = null;
-      for (var lc = 0; lc < liveCats.length; lc++) {
-        if (liveCats[lc] && /jogos\s*de\s*hoje|eventos|futebol/i.test(String(liveCats[lc].category_name || ""))) {
-          jogosCat = liveCats[lc];
-          break;
-        }
-      }
-
-      var eventsPromise = jogosCat
-        ? fetchXtreamAction(authData, "get_live_streams", "category_id=" + encodeURIComponent(jogosCat.category_id))
-        : Promise.resolve([]);
-
-      return eventsPromise.then(function (evChs) {
-        var events = [];
-        if (Array.isArray(evChs)) {
-          events = evGroupIptv(evChs);
-        }
-        return evWithTimeout(evGetModel(authData), 8000, null).then(function (model) {
-          if (model && model.channels && model.channels.length) {
-            // soma: jogos da API (com escudo/placar) + canais de jogos que so existem no IPTV
-            var have = {}, merged = model.channels.slice(), mi;
-            for (mi = 0; mi < merged.length; mi++) have[String(merged[mi].id)] = 1;
-            var skipGroup = {};
-            for (mi = 0; mi < events.length; mi++) { if (have[String(events[mi].id)]) skipGroup[events[mi].id_event] = 1; }
-            for (mi = 0; mi < events.length; mi++) { if (!have[String(events[mi].id)] && !skipGroup[events[mi].id_event]) merged.push(events[mi]); }
-            events = merged;
-          }
+      return evWithTimeout(evGetModel(authData), 9000, null).then(function (model) {
+          var events = (model && model.channels) || [];
           return {
             success: true,
             data: {
@@ -1486,7 +1540,6 @@
               events: events
             }
           };
-        });
       });
     }).catch(function () {
       return { success: true, data: { slides: { vod: [], series: [] }, vod: [], series: [], events: [] } };
@@ -1805,61 +1858,112 @@
     return out;
   }
 
-  function evFetchJogos() {
-    var panel = getPanelUrl(), cfg = getConfig();
-    var proxied = panel ? requestText("GET", panel + "/api/jogos.php", null, 12000) : Promise.reject(new Error("sem painel"));
-    return proxied.then(function (r) {
-      if (r.status !== 200) throw new Error("jogos " + r.status);
-      return JSON.parse(String(r.text || "").replace(/^\uFEFF/, "").trim());
-    }).then(function (d) { return d.jogos || d; }).catch(function () { return []; });
-  }
+  /* ---------- jogosfut.top (pelo painel): escudos, placar, horario, campeonato e canais de cada jogo de hoje ---------- */
   function evFetchJf() {
     var panel = getPanelUrl();
-    if (!panel || typeof global.DOMParser === "undefined") return Promise.resolve({});
+    if (!panel || typeof global.DOMParser === "undefined") return Promise.resolve([]);
     return requestText("GET", panel + "/api/jogos.php?src=jf", null, 12000).then(function (r) {
-      var out = {};
-      if (r.status !== 200 || !r.text || r.text.length < 500) return out;
-      var doc = new global.DOMParser().parseFromString(r.text, "text/html");
-      var cards = doc.querySelectorAll(".match-card"), i, j;
-      for (i = 0; i < cards.length; i++) {
-        var teams = cards[i].querySelectorAll(".team-name"), chs = cards[i].querySelectorAll(".channel-name");
-        if (teams.length < 2) continue;
-        var names = [];
-        for (j = 0; j < chs.length; j++) { var nm = String(chs[j].textContent || "").replace(/^\s+|\s+$/g, ""); if (nm) names.push(nm); }
-        if (!names.length) continue;
-        var a = evNorm(teams[0].textContent), b = evNorm(teams[1].textContent);
-        out[a + "|" + b] = names; out[b + "|" + a] = names;
+      if (r.status !== 200 || !r.text || r.text.length < 500) { evLog({ jogosfut: "HTTP " + r.status }); return []; }
+      return evParseJf(r.text);
+    }).catch(function (e) { evLog({ jogosfut: "erro " + String((e && e.message) || e).slice(0, 40) }); return []; });
+  }
+  /* hora de Brasilia, a mesma da pasta do IPTV e do jogosfut: muita TV/emulador fica com o fuso errado */
+  function evNow() {
+    var t = new Date(new Date().getTime() - 3 * 3600000);
+    return { day: t.getUTCDate(), mon: t.getUTCMonth() + 1, min: t.getUTCHours() * 60 + t.getUTCMinutes(),
+      start: Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()) / 1000 + 3 * 3600, key: t.getUTCFullYear() + "-" + (t.getUTCMonth() + 1) + "-" + t.getUTCDate() };
+  }
+  /* guarda os escudos ja vistos no jogosfut: servem para o jogo que so existe na pasta do IPTV */
+  var evLogos = null;
+  function evLogoMap() { if (!evLogos) { try { evLogos = JSON.parse(global.localStorage.getItem("igc_ev_logos") || "{}") || {}; } catch (e) { evLogos = {}; } } return evLogos; }
+  function evLogoLearn(jf) {
+    var m = evLogoMap(), i, ch = false;
+    function put(n, u) { n = evNorm(n); if (n && u && m[n] !== u) { m[n] = u; ch = true; } }
+    for (i = 0; i < jf.length; i++) { put(jf[i].t1, jf[i].l1); put(jf[i].t2, jf[i].l2); }
+    var ks = Object.keys(m);
+    for (i = 0; i < ks.length - 400; i++) delete m[ks[i]];
+    if (ch) try { global.localStorage.setItem("igc_ev_logos", JSON.stringify(m)); } catch (e) {}
+  }
+  function evLog(d) { try { if (global.__igcDbgLog) global.__igcDbgLog(["JOGOS", d]); } catch (e) {} }
+  function evTxt(el, sel) { var x = el.querySelector(sel); return x ? String(x.textContent || "").replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "") : ""; }
+  function evParseJf(html) {
+    var doc = new global.DOMParser().parseFromString(html, "text/html"), out = [], i, j;
+    /* a pagina diz o dia ("hoje, 25/12"): copia velha guardada no painel nao vale */
+    var dm = /(\d{1,2})\/(\d{1,2})/.exec(evTxt(doc, ".hoje")), now = evNow();
+    if (dm && (parseInt(dm[1], 10) !== now.day || parseInt(dm[2], 10) !== now.mon)) { evLog({ jogosfut: "pagina de outro dia " + dm[0] }); return out; }
+    function img(el) { var u = el ? String(el.getAttribute("src") || "") : ""; if (!u) return ""; if (/^https?:/.test(u)) return u; if (u.indexOf("//") === 0) return "https:" + u; return "https://jogosfut.top/" + u.replace(/^\/+/, ""); }
+    var cards = doc.querySelectorAll(".match-card");
+    for (i = 0; i < cards.length; i++) {
+      var c = cards[i], teams = c.querySelectorAll(".team"), cls = " " + c.className + " ";
+      if (teams.length < 2) continue;
+      var g = { t1: evTxt(teams[0], ".team-name"), t2: evTxt(teams[1], ".team-name"), l1: img(teams[0].querySelector("img")), l2: img(teams[1].querySelector("img")),
+        league: evTxt(c, ".match-header h3") || "Futebol", leagueLogo: img(c.querySelector(".competition-logo")), chs: [], score: null, status: null };
+      if (!g.t1 || !g.t2) continue;
+      var km = /(\d{1,2})[:h](\d{2})/.exec(evTxt(c, ".kickoff-corner") || evTxt(c, ".kick") || evTxt(c, ".match-time"));
+      g.min = km ? parseInt(km[1], 10) * 60 + parseInt(km[2], 10) : -1;
+      var sc = c.querySelectorAll(".score-num"), n1 = sc.length > 1 ? parseInt(sc[0].textContent, 10) : NaN, n2 = sc.length > 1 ? parseInt(sc[1].textContent, 10) : NaN;
+      if (n1 >= 0 && n2 >= 0) g.score = { home: n1, away: n2 };
+      if (cls.indexOf(" match-fim ") !== -1 || c.querySelector(".status-ended")) g.status = { code: "FT", class: "ended", label: "Finalizado", ended: true };
+      else if (cls.indexOf(" match-vivo ") !== -1 || c.querySelector(".status-live")) {
+        var mt = evTxt(c, ".minute") || evTxt(c, ".match-time"), mm = /(\d{1,3})/.exec(mt.replace(/\d{1,2}:\d{2}/, "")), el = mm ? parseInt(mm[1], 10) : undefined;
+        if (/int|half|ht/i.test(mt) && !mm) g.status = { code: "HT", class: "break", label: "Intervalo" };
+        else g.status = { code: el === undefined ? "LIVE" : (el > 45 ? "2H" : "1H"), class: "live", label: "Ao vivo", elapsed: el };
       }
-      return out;
-    }).catch(function () { return {}; });
-  }
-  function evJfFor(jf, t1, t2) {
-    var a = evNorm(t1), b = evNorm(t2), k;
-    if (jf[a + "|" + b]) return jf[a + "|" + b];
-    for (k in jf) {
-      if (!Object.prototype.hasOwnProperty.call(jf, k)) continue;
-      var p = k.split("|"), x = p[0] || "", y = p[1] || "";
-      if (x.length < 3 || a.length < 3) continue;
-      var m1 = x.indexOf(a) !== -1 || a.indexOf(x) !== -1, m2 = y.indexOf(b) !== -1 || b.indexOf(y) !== -1;
-      if (m1 && m2) return jf[k];
+      var chs = c.querySelectorAll(".channel, .channel-name");
+      for (j = 0; j < chs.length; j++) { var nm = String(chs[j].textContent || "").replace(/\s+/g, " ").replace(/^\s+|\s+$/g, ""); if (nm) g.chs.push(nm); }
+      out.push(g);
     }
-    return null;
+    return out;
   }
 
-  function evStatus(raw) {
-    var s = String(raw || "").toUpperCase().replace(/^\s+|\s+$/g, ""), m;
-    if (s === "FIM DE JOGO") return { code: "FT", class: "ended", label: "Finalizado", ended: true };
-    if (s === "INT") return { code: "HT", class: "break", label: "Intervalo" };
-    m = /^(\d+)'/.exec(s);
-    if (m) { var e = parseInt(m[1], 10); return { code: e > 45 ? "2H" : "1H", class: "live", label: "Ao vivo", elapsed: e }; }
-    return { code: "NS", class: "scheduled", label: "Em breve" };
+  /* ---------- pasta "Jogos de hoje" do proprio IPTV: "13:00 Al-Ahli x Al-Nassr - BandSports" ---------- */
+  function evIsTodayCat(name) { return /jogos?( d[eoa])?( futebol)?( d[eo])? (hoje|dia)|futebol.*(hoje|do dia)|jogos ao vivo/.test(evNorm(name)); }
+  function evParseGame(name) {
+    var s = evUnsup(name).replace(/[\u00d7\u2715\u2716]/g, " x "), r = { t1: "", t2: "", tv: "", min: -1, other: false }, m, now = evNow();
+    m = /\b(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\b/.exec(s);
+    if (m) {
+      if (parseInt(m[1], 10) !== now.day || parseInt(m[2], 10) !== now.mon) r.other = true;
+      s = s.replace(m[0], " ");
+    }
+    m = /\b([01]?\d|2[0-3])\s*(?::|h)\s*([0-5]\d)\b(?:\s*h(?:rs?)?\b)?/i.exec(s) || /\b([01]?\d|2[0-3])\s*h(?:rs?)?\b/i.exec(s);
+    if (m) { r.min = parseInt(m[1], 10) * 60 + (m[2] ? parseInt(m[2], 10) : 0); s = s.replace(m[0], " "); }
+    s = s.replace(EV_Q, " ").replace(/[^\w\s\u00c0-\u024f.'&\/()\[\]|:+\-\u2013]/g, " ").replace(/[\[(]\s*[\])]/g, " ").replace(/\s+/g, " ");
+    m = /^(.*?)\s+(?:x|vs\.?)\s+(.*)$/i.exec(s);
+    if (!m) return null;
+    function clean(t) { return t.replace(/\((?!f\)|fem|sub|u\d)[^)]*\)?/ig, " ").replace(/^[\s\-\u2013|:.\])]+|[\s\-\u2013|:.\[(]+$/g, "").replace(/\s+/g, " "); }
+    var left = m[1].split(/\s[\-\u2013]\s|[|:\]]/), right = m[2].split(/\s+[\-\u2013]\s+|\s*[|\[]\s*|:\s/);
+    r.t1 = clean(left[left.length - 1]); r.t2 = clean(right[0]); r.tv = clean(right.slice(1).join(" "));
+    m = /\(((?!f\)|fem|sub|u\d)[^)]{2,})\)/i.exec(right[0]); if (!r.tv && m) r.tv = clean(m[1]);   /* "Real Madrid x Barcelona (ESPN)" */
+    if (evNorm(r.t1).length < 2 || evNorm(r.t2).length < 2) return null;
+    return r;
   }
-
-  function evImg(u) {
-    u = String(u || "").replace(/^\s+|\s+$/g, "");
-    if (!u) return "";
-    if (u.indexOf("//") === 0) return "https:" + u;
-    return u;
+  var EV_GENERIC = /^(real|clube?|united|city|sport|sporting|atletico|athletic|saint|santa|santo|sao|deportivo|futebol|football|feminino|union|nacional|esporte|dynamo|dinamo|inter|racing)$/;
+  function evSameTeam(a, b) {
+    a = evNorm(a); b = evNorm(b);
+    if (!a || !b) return false;
+    if (a === b || (a.length > 2 && b.length > 2 && ((" " + b + " ").indexOf(" " + a + " ") !== -1 || (" " + a + " ").indexOf(" " + b + " ") !== -1))) return true;
+    var x = a.split(" "), y = b.split(" "), i, j;
+    for (i = 0; i < x.length; i++) for (j = 0; j < y.length; j++) {
+      if (x[i].length < 4 || y[j].length < 4 || EV_GENERIC.test(x[i])) continue;
+      if (x[i] === y[j] || (x[i].length > 5 && y[j].length > 5 && x[i].slice(0, 6) === y[j].slice(0, 6))) return true;   /* Olympiakos / Olympiacos */
+    }
+    return false;
+  }
+  function evSameGame(g, t1, t2, min) {
+    if (g.min >= 0 && min >= 0 && Math.abs(g.min - min) > 60) return false;
+    var a = evSameTeam(g.t1, t1), b = evSameTeam(g.t2, t2), c = evSameTeam(g.t1, t2), d = evSameTeam(g.t2, t1);
+    if ((a && b) || (c && d)) return true;
+    /* um time igual e o mesmo horario: o outro so esta escrito diferente (AEK Atenas / AEK Athens) */
+    return (a || b || c || d) && g.min >= 0 && min >= 0 && Math.abs(g.min - min) <= 10;
+  }
+  global.__igcTag = function (name, tag) {
+    if (String(tag || "").length > 1 || !isCurrentModeXtream()) return tag;
+    return evNorm(name).replace(/ /g, "").toUpperCase().slice(0, 3) || tag;
+  };
+  /* time sem escudo: circulo com as iniciais */
+  function evBadge(name) {
+    var w = evNorm(name).split(" "), t = (w.length > 1 ? w[0].charAt(0) + w[1].charAt(0) : w[0].slice(0, 2)).toUpperCase(), h = evHash(evNorm(name)) % 360;
+    return "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><circle cx="48" cy="48" r="46" fill="hsl(' + h + ',45%,32%)" stroke="#fff" stroke-width="3"/><text x="48" y="62" font-family="sans-serif" font-size="38" font-weight="700" fill="#fff" text-anchor="middle">' + t + "</text></svg>");
   }
 
   var evLiveCache = { key: "", at: 0, promise: null };
@@ -1886,59 +1990,85 @@
     });
   }
 
+  /* Jogos de hoje: 1o os jogos da pasta "Jogos de hoje" do IPTV (ja vem com canal); o jogosfut completa com escudo, placar e
+     outros canais, e acrescenta os jogos que nao estao na pasta mas passam em algum canal do cliente. */
   function evBuildModel(authData) {
-    return Promise.all([evFetchJogos(), evWithTimeout(evFetchJf(), 4000, {}), evLive(authData)]).then(function (res) {
-      var jogos = Array.isArray(res[0]) ? res[0] : [], jf = res[1] || {}, live = (res[2] && res[2].live) || [], cats = (res[2] && res[2].cats) || [];
-      var gameCatIds = [], i, k;
-      for (i = 0; i < cats.length; i++) { if (evIsGamesCat(cats[i].category_name)) gameCatIds.push(String(cats[i].category_id)); }
-      var leagues = {}, leagueIds = {}, events = [], channels = [], seenCh = {}, now = new Date();
-      var seenPair = {};
-      var nowMin = now.getHours() * 60 + now.getMinutes();
-      var dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
-      for (i = 0; i < jogos.length; i++) {
-        var j = jogos[i] || {}, tm = j.times || {};
-        var t1 = (tm.time1 && tm.time1.nome) || j.time1 || "", t2 = (tm.time2 && tm.time2.nome) || j.time2 || "";
-        if (!t1 || !t2) continue;
-        var st = evStatus(j.status);
-        if (st.ended) continue;
-        var pairKey = [evNorm(t1), evNorm(t2)].sort().join("|");
-        if (seenPair[pairKey]) continue;
-        seenPair[pairKey] = 1;
-        var i1 = (tm.time1 && tm.time1.img_url) || j.img_time1_url || "", i2 = (tm.time2 && tm.time2.img_url) || j.img_time2_url || "";
-        var p1 = tm.time1 && tm.time1.placar !== undefined ? tm.time1.placar : (j.placar_time1 !== undefined ? j.placar_time1 : 0);
-        var p2 = tm.time2 && tm.time2.placar !== undefined ? tm.time2.placar : (j.placar_time2 !== undefined ? j.placar_time2 : 0);
-        var evId = evHash(evNorm(t1) + "|" + evNorm(t2) + "|" + String(j.competicao || ""));
-        var comp = String(j.competicao || "Futebol");
-        if (!leagueIds[comp]) { leagueIds[comp] = evHash("liga|" + comp); leagues[leagueIds[comp]] = { name: comp, logo: "" }; }
-        var kick = String(j.horario || "").replace(/^\s+|\s+$/g, "");
-        var km = /^(\d{1,2}):(\d{2})/.exec(kick), ts = km ? dayStart + (parseInt(km[1], 10) * 60 + parseInt(km[2], 10)) * 60 : dayStart;
-        if (km) kick = ("0" + km[1]).slice(-2) + ":" + km[2];
-        // canais: nomes no proprio IPTV + sugestoes do jogosfut + lista do JSON
-        var found = evTeamMatches(t1, t2, live, gameCatIds), seen = {}, names = [], list = [];
-        var jfn = evJfFor(jf, t1, t2) || [];
-        for (k = 0; k < jfn.length; k++) names.push(jfn[k]);
-        var jc = j.canais || [];
-        for (k = 0; k < jc.length; k++) { if (jc[k] && jc[k].nome) names.push(jc[k].nome); }
-        for (k = 0; k < found.length; k++) { if (!seen[found[k].stream_id]) { seen[found[k].stream_id] = 1; list.push(found[k]); } }
-        for (k = 0; k < names.length && list.length < 8; k++) {
-          var ms = evMatchWithTriggers(names[k], live), q;
-          for (q = 0; q < ms.length && list.length < 8; q++) { if (!seen[ms[q].stream_id]) { seen[ms[q].stream_id] = 1; list.push(ms[q]); } }
+    return Promise.all([evWithTimeout(evFetchJf(), 8000, []), evLive(authData)]).then(function (res) {
+      var jf = res[0] || [], live = (res[1] && res[1].live) || [], cats = (res[1] && res[1].cats) || [];
+      var today = {}, gamesCat = {}, tv = [], games = [], i, k, g;
+      for (i = 0; i < cats.length; i++) {
+        var cid0 = String(cats[i].category_id);
+        if (evIsTodayCat(cats[i].category_name)) today[cid0] = 1;
+        if (evIsGamesCat(cats[i].category_name)) gamesCat[cid0] = 1;
+      }
+      var now = evNow(), nowMin = now.min, dayStart = now.start, logos = evLogoMap();
+      evLogoLearn(jf);
+      var pass, nPasta = 0;
+      for (pass = 0; pass < 2; pass++) for (i = 0; i < live.length; i++) {
+        var ch = live[i], cc = String((ch && ch.category_id) || "");
+        if (!ch || !ch.stream_id) continue;
+        var isToday = !!today[cc], isGame = isToday || !!gamesCat[cc], p = isGame ? evParseGame(ch.name) : null;
+        if (pass === 0 && !p) tv.push(ch);
+        if (!p || p.other || (pass === 0) !== isToday || (!isToday && p.min < 0)) continue;   /* fora da pasta de hoje so vale com horario */
+        g = null;
+        for (k = 0; k < games.length; k++) if (evSameGame(games[k], p.t1, p.t2, p.min)) { g = games[k]; break; }
+        if (!g) { g = { t1: p.t1, t2: p.t2, min: p.min, own: [], names: [], info: null }; games.push(g); }
+        if (g.min < 0) g.min = p.min;
+        g.own.push({ ch: ch, tv: p.tv }); nPasta++;
+        if (p.tv) g.names.push(p.tv);
+      }
+      for (i = 0; i < jf.length; i++) {
+        g = null;
+        for (k = 0; k < games.length; k++) if (!games[k].info && evSameGame(games[k], jf[i].t1, jf[i].t2, jf[i].min)) { g = games[k]; break; }
+        if (!g) { g = { t1: jf[i].t1, t2: jf[i].t2, min: jf[i].min, own: [], names: [], info: null }; games.push(g); }
+        g.info = jf[i];
+        if (evSameTeam(g.t1, jf[i].t1) || evSameTeam(g.t2, jf[i].t2) || !(evSameTeam(g.t1, jf[i].t2) || evSameTeam(g.t2, jf[i].t1))) { g.l1 = jf[i].l1; g.l2 = jf[i].l2; g.score = jf[i].score; }
+        else { g.l1 = jf[i].l2; g.l2 = jf[i].l1; g.score = jf[i].score ? { home: jf[i].score.away, away: jf[i].score.home } : null; }   /* pasta com os times trocados */
+        if (g.min < 0) g.min = jf[i].min;
+        g.names = g.names.concat(jf[i].chs);
+      }
+      var leagues = {}, leagueIds = {}, events = [], channels = [], nFim = 0, nSem = 0;
+      for (i = 0; i < games.length; i++) {
+        g = games[i];
+        var st = g.info && g.info.status;
+        if (!st) {
+          if (g.min >= 0 && nowMin >= g.min + 150) st = { ended: true };                                      /* sem placar: 2h30 depois do inicio ja acabou */
+          else if (!g.info && g.min >= 0 && nowMin >= g.min) st = { code: "LIVE", class: "live", label: "Ao vivo" };
+          else st = { code: "NS", class: "scheduled", label: "Em breve" };
         }
-        if (!list.length) continue;
-        list = evCollapseQualities(list);
+        if (st.ended) { nFim++; continue; }
+        /* canais: primeiro os da pasta de jogos, depois os canais de TV que transmitem */
+        var list = [], seen = {}, byTv = {}, tvOrder = [], q, x;
+        g.own.sort(function (a, b) { return evQuality(a.ch.name).rank - evQuality(b.ch.name).rank; });
+        for (k = 0; k < g.own.length; k++) { x = evNorm(g.own[k].tv); if (!byTv[x]) { byTv[x] = []; tvOrder.push(x); } byTv[x].push(g.own[k]); }
+        for (k = 0; k < tvOrder.length; k++) {
+          var grp = byTv[tvOrder[k]], labs = [], ls = {};
+          for (q = 0; q < grp.length; q++) { seen[grp[q].ch.stream_id] = 1; x = evQuality(grp[q].ch.name).label; if (!ls[x]) { ls[x] = 1; labs.push(x); } }
+          list.push({ stream_id: grp[0].ch.stream_id, name: (grp[0].tv ? grp[0].tv + " \u2022 " : "") + "Jogos de hoje" + (grp.length > 1 ? " (" + labs.join("/") + ")" : "") });
+        }
+        var extra = [];
+        for (k = 0; k < g.names.length && extra.length < 24; k++) {
+          var ms = evMatchWithTriggers(g.names[k], tv);
+          for (q = 0; q < ms.length && q < 6; q++) if (!seen[ms[q].stream_id]) { seen[ms[q].stream_id] = 1; extra.push(ms[q]); }
+        }
+        list = list.concat(evCollapseQualities(extra)).slice(0, 8);
+        if (!list.length) { nSem++; continue; }
+        var comp = (g.info && g.info.league) || "Futebol", evId = evHash([evNorm(g.t1), evNorm(g.t2)].sort().join("|"));
+        if (!leagueIds[comp]) { leagueIds[comp] = evHash("liga|" + comp); leagues[leagueIds[comp]] = { name: comp, logo: (g.info && g.info.leagueLogo) || "" }; }
         events.push({
           id: evId, leagueId: leagueIds[comp],
-          teams: { home: { name: t1, logo: evImg(i1) }, away: { name: t2, logo: evImg(i2) } },
-          kick: kick, ts: ts, venue: { name: "", city: "" },
+          teams: { home: { name: g.t1, logo: g.l1 || logos[evNorm(g.t1)] || evBadge(g.t1) }, away: { name: g.t2, logo: g.l2 || logos[evNorm(g.t2)] || evBadge(g.t2) } },
+          kick: g.min >= 0 ? ("0" + Math.floor(g.min / 60)).slice(-2) + ":" + ("0" + g.min % 60).slice(-2) : "",
+          ts: dayStart + Math.max(g.min, 0) * 60, venue: { name: "", city: "" },
           status: { code: st.code, class: st.class, label: st.label, elapsed: st.elapsed },
-          score: { home: Number(p1) || 0, away: Number(p2) || 0 }
+          score: st.code === "NS" ? null : (g.score || null)
         });
         for (k = 0; k < list.length; k++) {
-          var cid = list[k].stream_id;
           // o mesmo canal pode transmitir mais de um jogo: id unico por (evento, canal)
-          channels.push({ id: cid, id_event: evId, raw: list[k].name, name: t1 + " x " + t2 + (k > 0 ? " [ALT] " + (list[k].name || "") : "") });
+          channels.push({ id: list[k].stream_id, id_event: evId, raw: list[k].name, name: g.t1 + " x " + g.t2 + (k > 0 ? " [ALT] " + list[k].name : "") });
         }
       }
+      evLog({ hora: Math.floor(nowMin / 60) + "h" + nowMin % 60, pasta: nPasta, jogosfut: jf.length, mostrados: events.length, encerrados: nFim, sem_canal: nSem });
       return { leagues: leagues, events: events, channels: channels };
     });
   }
@@ -1962,18 +2092,32 @@
   };
   // cache persistente do modelo de eventos: abre na hora (mesmo dia, ate 15 min) e atualiza por tras
   function evModelKey(authData) { return [authData && authData.baseUrl, authData && authData.username].join("|"); }
-  function evDay() { var d = new Date(); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
+  function evDay() { return evNow().key; }
   function evLoadModel(key) {
     try {
-      var o = JSON.parse(global.localStorage.getItem("igc_ev_model") || "null");
+      var o = JSON.parse(global.localStorage.getItem("igc_ev_model3") || "null");
       if (o && o.key === key && o.day === evDay() && new Date().getTime() - o.at < 900000 && o.model && o.model.events && o.model.events.length) return o.model;
     } catch (e) {}
     return null;
   }
   function evSaveModel(key, m) {
-    try { if (m && m.events && m.events.length) global.localStorage.setItem("igc_ev_model", JSON.stringify({ key: key, day: evDay(), at: new Date().getTime(), model: m })); } catch (e) {}
+    try { if (m && m.events && m.events.length) global.localStorage.setItem("igc_ev_model3", JSON.stringify({ key: key, day: evDay(), at: new Date().getTime(), model: m })); } catch (e) {}
   }
+  /* nome do canal de cada transmissao, para a lista (Xtream) */
+  var evRaw = {};
+  global.__igcTxName = function (ch) {
+    var m = / \[ALT\] (.+)$/.exec(String((ch && ch.name) || ""));
+    if (m) return m[1];
+    return (ch && ch.id_event != null && evRaw[ch.id_event + "|" + ch.id]) || (ch && ch.raw) || String((ch && ch.name) || "");
+  };
   function evGetModel(authData) {
+    return evGetModel0(authData).then(function (m) {
+      var i, c = (m && m.channels) || [];
+      for (i = 0; i < c.length; i++) if (c[i].raw) evRaw[c[i].id_event + "|" + c[i].id] = c[i].raw;
+      return m;
+    });
+  }
+  function evGetModel0(authData) {
     var key = evModelKey(authData);
     var now = new Date().getTime();
     if (evCache.promise && evCache.key === key && now - evCache.at < 60000) return evCache.promise;
@@ -2063,7 +2207,7 @@
     };
   }
 
-  global.__IGC_EV_TEST__ = { group: evGroupIptv, key: evGameKey };
+  global.__IGC_EV_TEST__ = { group: evGroupIptv, key: evGameKey, parse: evParseGame, same: evSameTeam, today: evIsTodayCat, jf: evParseJf };
   global.__IGC_BRIDGE__ = {
     getPanelUrl: getPanelUrl,
     getMac: getMac,
@@ -2120,6 +2264,25 @@
 (function (global) {
   var open = null;
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  /* jogo que ja esta tocando: OK = tela cheia; SETA DIREITA (ou toque em "N transmissoes") = trocar de transmissao */
+  function altRow(el) {
+    var t = global.__igcTxAlt, row = el && el.closest ? el.closest('[data-focus-key^="tx-"]') : null;
+    return t && row && row.getAttribute("data-playing") === "true" && row.getAttribute("data-focus-key") === t.key ? t : null;
+  }
+  global.addEventListener("keydown", function (e) {
+    if (open || (e.keyCode || e.which) !== 39) return;
+    var t = altRow(global.document.querySelector('.tx-row[data-playing="true"]')), f = global.document.activeElement, foc = global.document.querySelector('[data-focused="true"]');
+    if (!t || !((f && f.getAttribute && f.getAttribute("data-focus-key") === t.key) || (foc && foc.getAttribute("data-focus-key") === t.key))) return;
+    if (!global.document.querySelector('.tx-row[data-playing="true"] .tx-alt')) return;
+    e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    t.open();
+  }, true);
+  global.addEventListener("click", function (e) {
+    var el = e.target; if (open || !el || !el.className || String(el.className).indexOf("tx-alt") === -1) return;
+    var t = altRow(el); if (!t) return;
+    e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    t.open();
+  }, true);
   global.__igcPickChannel = function (item, list, currentId, cb) {
     if (open) return;
     var doc = global.document, t0 = Date.now();
@@ -2140,7 +2303,7 @@
       html += '<div class="igc-pick-it" data-i="' + i + '" style="display:flex;align-items:center;margin:4px 0;padding:12px 14px;border-radius:10px;color:#fff;font-size:18px;cursor:pointer;border:2px solid transparent">' +
         '<span style="min-width:28px;margin-right:6px;color:#f33;font-weight:700">' + (currentId != null && Number(list[i].id) === Number(currentId) ? "\u25b6" : "") + '</span>' +
         '<span style="font-weight:600;white-space:nowrap;margin-right:12px">Transmiss\u00e3o ' + (i + 1) + '</span>' +
-        '<span style="color:#bbb;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(list[i].name) + '</span></div>';
+        '<span style="color:#bbb;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(global.__igcTxName ? global.__igcTxName(list[i].id_event == null && item && item.id_event != null ? { id: list[i].id, id_event: item.id_event, name: list[i].name } : list[i]) : list[i].name) + '</span></div>';
     }
     html += "</div></div>";
     ov.innerHTML = html;
